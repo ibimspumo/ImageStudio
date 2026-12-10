@@ -19,9 +19,7 @@ interface UiRecentsStore {
 
 const MAX_RECENTS = 8
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('UiRecentsStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('UiRecentsStore', 'Persist failed', err)), 500)
 
 const bump = (list: string[], id: string): string[] =>
   [id, ...list.filter((x) => x !== id)].slice(0, MAX_RECENTS)

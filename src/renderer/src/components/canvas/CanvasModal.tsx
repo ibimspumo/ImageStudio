@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useEffect } from 'react'
 import { useCanvasStore } from '../../stores/canvas-store'
 import { CanvasRendererProvider, useSharedCanvasRenderer } from './CanvasRendererContext'
 import { CanvasToolbar } from './CanvasToolbar'
@@ -6,6 +6,7 @@ import { CanvasWorkspace } from './CanvasWorkspace'
 import { LayerPanel } from './LayerPanel'
 import { ExpertModePanel } from './ExpertModePanel'
 import { CanvasPromptArea } from './CanvasPromptArea'
+import { useDismissOnEscape } from '../input/useDismissOnEscape'
 
 export function CanvasModal() {
   return (
@@ -15,61 +16,44 @@ export function CanvasModal() {
   )
 }
 
+const TOOL_KEYS = { b: 'brush', e: 'eraser', r: 'rectangle', c: 'circle', l: 'line' } as const
+
 function CanvasModalInner() {
   const close = useCanvasStore((s) => s.close)
   const undoStackSize = useCanvasStore((s) => s.undoStackSize)
   const redoStackSize = useCanvasStore((s) => s.redoStackSize)
   const mode = useCanvasStore((s) => s.mode)
-
-  const [showLayerPanel, setShowLayerPanel] = useState(true)
   const { undo, redo, clearAll, exportComposite } = useSharedCanvasRenderer()
 
-  // Keyboard shortcuts
+  // Escape closes whatever was opened last: a menu of the toolbar first, the sketch itself after that.
+  useDismissOnEscape(true, close)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't capture when typing in an input/contenteditable
+      // Letters belong to the text while something is being typed.
       const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
-        // Only handle Escape in inputs
-        if (e.key === 'Escape') { e.preventDefault(); close() }
-        return
-      }
-
-      if (e.key === 'Escape') { e.preventDefault(); close() }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.shiftKey) { e.preventDefault(); redo() }
-      if (e.key === 'b' || e.key === 'B') { useCanvasStore.getState().setTool('brush') }
-      if (e.key === 'e' || e.key === 'E') { useCanvasStore.getState().setTool('eraser') }
-      if (e.key === 'r' || e.key === 'R') { useCanvasStore.getState().setTool('rectangle') }
-      if (e.key === 'c' || e.key === 'C') { useCanvasStore.getState().setTool('circle') }
-      if (e.key === 'l' || e.key === 'L') { useCanvasStore.getState().setTool('line') }
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+      if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
+      const tool = TOOL_KEYS[e.key.toLowerCase() as keyof typeof TOOL_KEYS]
+      if (tool && !e.metaKey && !e.ctrlKey) useCanvasStore.getState().setTool(tool)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [close, undo, redo])
-
-  const canvasContext = {
-    getCanvasBase64: exportComposite,
-    onClose: close,
-  }
+  }, [undo, redo])
 
   return (
-    <div className="absolute inset-0 z-[70] bg-surface-0 flex flex-col">
+    <div role="dialog" aria-modal="true" aria-label="Referenzskizze" className="fixed inset-0 z-[70] flex flex-col bg-surface-0 animate-overlay-in">
       <CanvasToolbar
         canUndo={undoStackSize > 0}
         canRedo={redoStackSize > 0}
         onUndo={undo}
         onRedo={redo}
         onClearAll={clearAll}
-        showLayerPanel={showLayerPanel}
-        onToggleLayerPanel={() => setShowLayerPanel(!showLayerPanel)}
       />
-
-      <div className="flex-1 flex min-h-0">
-        {showLayerPanel && <LayerPanel />}
-        <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex min-h-0 flex-1 gap-3 px-3 pb-3">
+        <LayerPanel />
+        <div className="flex min-w-0 flex-1 flex-col">
           <CanvasWorkspace />
-          <CanvasPromptArea canvasContext={canvasContext} />
+          <CanvasPromptArea canvasContext={{ getCanvasBase64: exportComposite, onClose: close }} />
         </div>
         {mode === 'expert' && <ExpertModePanel />}
       </div>

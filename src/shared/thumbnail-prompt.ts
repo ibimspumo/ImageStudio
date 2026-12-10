@@ -7,9 +7,7 @@
  * noticeably more reliably than German ones, while the user's own prompt stays
  * in whatever language they typed it.
  *
- * Delivery differs per model. The Gemini endpoints take a real `system_prompt`
- * field; GPT Image 2 has none, so the same block is prepended to the prompt
- * (see `useImageGeneration`).
+ * Nano Banana 3 takes the block as its `system_prompt`.
  */
 
 /** `auto` adds no style block at all — the base rules alone, model decides. */
@@ -18,19 +16,25 @@ export type ThumbnailStyle = 'auto' | 'clean' | 'balanced' | 'bold'
 /** Everything in thumbnail mode is 16:9 — YouTube accepts nothing else. */
 export const THUMBNAIL_ASPECT_RATIO = '16:9'
 
-/** Requested resolution for the models that have a `resolution` field. */
+/** 2K at 16:9 is larger than the export size, so the export only ever scales down. */
 export const THUMBNAIL_RESOLUTION = '2K'
 
 /** The format YouTube actually wants. Every export is normalised to this. */
 export const THUMBNAIL_EXPORT_SIZE = { width: 1920, height: 1080 } as const
 
-/**
- * GPT Image 2 takes explicit pixels instead of an aspect ratio, but fal.ai
- * snaps both edges to multiples of 16 — a requested 1920 x 1080 comes back as
- * 1920 x 1072 (verified against the live endpoint). So we ask for one step up
- * and crop the 8 surplus pixels away on export, rather than upscaling.
- */
-export const THUMBNAIL_GPT_IMAGE_SIZE = { width: 1920, height: 1088 } as const
+/** What happens to a finished thumbnail without another click. */
+export type ThumbnailFollowUp = 'none' | 'layers'
+export const THUMBNAIL_FOLLOW_UPS: { id: ThumbnailFollowUp; name: string; hint: string }[] = [
+  { id: 'none', name: 'Nur das Bild', hint: 'Ein fertiges Thumbnail' },
+  { id: 'layers', name: 'In Ebenen trennen', hint: 'Hintergrund, Motiv und Schrift danach als verschiebbare Ebenen – ein zweiter, kostenpflichtiger Schritt' },
+]
+
+/** The three planes a thumbnail is built from, in the order the layer tool expects. */
+export const THUMBNAIL_LAYER_PLAN = [
+  'Clean inpainted background with every person, hero object, lettering and pointing device removed and the area behind them fully restored',
+  'Transparent PNG of ONLY the people and hero objects, with parts hidden behind lettering reconstructed',
+  'Transparent PNG of ONLY the lettering, arrows, circles and other graphic overlays, with letters hidden behind people fully restored',
+] as const
 
 export interface ThumbnailStyleOption {
   id: ThumbnailStyle
@@ -260,8 +264,8 @@ const DESIGNED_STYLE_RULES: Record<Exclude<ThumbnailStyle, 'auto'>, string> = {
   brush/grain texture. Loud and heavily edited is correct; melted layers are not.`,
 }
 
-/** A visual compositing treatment, not an editable Photoshop file. */
-export const THUMBNAIL_COMPOSITING_DESCRIPTION = 'Photoshop-style visual layers: photographic cutouts, independent typography and graphic shapes; strength follows the selected style. Defaults to the saved thumbnailCompositing setting (initially true). Custom format rules win. Raster output only.'
+/** A visual treatment of one flat image. Real layers come from the follow-up or the layer tool. */
+export const THUMBNAIL_COMPOSITING_DESCRIPTION = 'Photoshop-style visual layers: photographic cutouts, independent typography and graphic shapes; strength follows the selected style. Defaults to the saved thumbnailCompositing setting (initially true). Custom format rules win. The result is one flat image; use the layers follow-up for separate, movable layers.'
 
 function compositingRules(style: ThumbnailStyle): string {
   const strength = {
@@ -283,7 +287,38 @@ function compositingRules(style: ThumbnailStyle): string {
 - These are visual construction instructions only: do not depict Photoshop, a software interface, a layer panel or a mockup. Deliver the finished thumbnail.`
 }
 
+/** How Nano Banana 3 is told about copy and colour, whatever the style. */
+const EXACT_COPY_RULES = `EXACT COPY AND COLOUR
+- Words the brief puts in quotation marks are the only words in the image. Set
+  each quoted string once, character for character. A brief without quoted
+  words and without a request for text gets an image without any lettering.
+- A typeface named in the brief is used as named. A colour given as a HEX value
+  is matched exactly. Do not substitute a "similar" font or shade.
+- Reference images are numbered in the brief. "Image 2" always means that
+  entry, and nothing is taken from a reference beyond what the brief asks for.`
+
+/** Added when the thumbnail will be split afterwards, so the planes come apart cleanly. */
+const SEPARABLE_RULES = `BUILT TO BE TAKEN APART
+- This thumbnail is separated into background, subject and lettering afterwards.
+  Keep those three planes distinct: lettering sits on the background or a plain
+  panel, clear of faces, with only slight overlap by the subject at most.
+- The background is complete in itself and would still make sense with the
+  subject and the lettering lifted off.`
+
+/** Replaces the raster type rules when the result is a layered SVG. */
+const VECTOR_RULES = `EDITABLE VECTOR FILE
+- The result is a layered 16:9 SVG. Every quoted text string is its own live,
+  editable text layer in a standard web-available typeface, never outlined
+  paths and never baked into a picture.
+- Photographic people and objects stay photographic on their own image layers.
+  Colour fields, panels, arrows and circles are separate vector shapes.
+- No text beyond the quoted strings. Name the layers by what they hold.`
+
 export interface ThumbnailPromptOptions {
+  /** The thumbnail is split into layers afterwards. */
+  separable?: boolean
+  /** The result is a layered SVG with live text instead of a flat image. */
+  vector?: boolean
   /** Default-on visual compositing; false retains the original thumbnail rules. */
   thumbnailCompositing?: boolean
   style: ThumbnailStyle
@@ -312,6 +347,10 @@ export function buildThumbnailSystemPrompt(options: ThumbnailPromptOptions): str
   if (options.style !== 'auto') blocks.push((compositing ? DESIGNED_STYLE_RULES : STYLE_RULES)[options.style])
 
   if (options.thumbnailCompositing !== false) blocks.push(compositingRules(options.style))
+
+  blocks.push(EXACT_COPY_RULES)
+  if (options.vector) blocks.push(VECTOR_RULES)
+  else if (options.separable) blocks.push(SEPARABLE_RULES)
 
   if (options.faceFidelity) blocks.push(FACE_FIDELITY_RULES)
 

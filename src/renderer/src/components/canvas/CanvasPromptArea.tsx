@@ -1,6 +1,6 @@
 import { useCanvasStore } from '../../stores/canvas-store'
 import { PromptBar } from '../input/PromptBar'
-import { cn } from '../../lib/utils'
+import { LiquidTabs } from '../shared/LiquidTabs'
 
 interface CanvasPromptAreaProps {
   canvasContext: {
@@ -9,52 +9,17 @@ interface CanvasPromptAreaProps {
   }
 }
 
+/** What happens with the sketch: it goes out as a reference with one prompt, or every colour is described on its own. */
 export function CanvasPromptArea({ canvasContext }: CanvasPromptAreaProps) {
   const mode = useCanvasStore((s) => s.mode)
   const setMode = useCanvasStore((s) => s.setMode)
-
   return (
-    <div className="shrink-0 border-t border-border-dim">
-      {/* Mode toggle */}
-      <div className="flex items-center justify-center gap-1 pt-3 pb-1">
-        <ModeButton
-          label="Skizze als Referenz"
-          active={mode === 'simple'}
-          onClick={() => setMode('simple')}
-        />
-        <ModeButton
-          label="Farbbereiche beschreiben"
-          active={mode === 'expert'}
-          onClick={() => setMode('expert')}
-        />
-      </div>
-
-      {/* Simple mode: show PromptBar. Expert mode: PromptBar hidden, sidebar handles it */}
-      {mode === 'simple' && (
-        <PromptBar canvasContext={canvasContext} />
-      )}
-
-      {mode === 'expert' && (
-        <div className="flex items-center justify-center py-3">
-          <p className="text-[12px] text-text-secondary">Beschreibe rechts die Farbbereiche und erstelle daraus ein Bild.</p>
-        </div>
-      )}
+    <div className="flex shrink-0 flex-col items-center gap-1 pt-2">
+      <LiquidTabs label="Verwendung der Skizze" value={mode} onChange={setMode} tabs={[
+        { value: 'simple', label: 'Skizze als Referenz', title: 'Die Skizze geht mit einem Prompt als Referenz hinaus' },
+        { value: 'expert', label: 'Farbbereiche beschreiben', title: 'Jede Farbe der Skizze bekommt ihre eigene Beschreibung' },
+      ]} />
+      {mode === 'simple' && <div className="w-full"><PromptBar canvasContext={canvasContext} /></div>}
     </div>
-  )
-}
-
-function ModeButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className={cn(
-        'px-4 py-1.5 rounded-full text-[12px] font-semibold tracking-wide transition-all',
-        active
-          ? 'bg-accent-dim text-accent-main'
-          : 'text-text-muted hover:text-text-secondary hover:bg-surface-3'
-      )}
-    >
-      {label}
-    </button>
   )
 }

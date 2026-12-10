@@ -1,15 +1,15 @@
-import { isThumbnailImage } from '../../stores/gallery-store'
+import { isBuildingBlock, isThumbnailImage, useGalleryStore } from '../../stores/gallery-store'
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { GalleryCard } from './GalleryCard'
 import { useJustifiedLayout, parseAspectRatio } from '../../hooks/useJustifiedLayout'
 import type { GalleryImage } from '../../stores/gallery-store'
+import { countDerivedImages } from '../shared/derivation'
 
 interface ImageGalleryProps {
   images: GalleryImage[]
   onImageClick: (images: GalleryImage[], index: number) => void
   onCreateVariant?: (imageId: string) => void
   onCropImage?: (imageId: string, filePath: string) => void
-  onGenerateVideo?: (imageId: string) => void
   /** Thumbnail mode: open the YouTube preview for this image. */
   onPreviewThumbnail?: (images: GalleryImage[], index: number) => void
 }
@@ -17,7 +17,12 @@ interface ImageGalleryProps {
 const TARGET_ROW_HEIGHT = 280
 const GAP = 12
 
-export function ImageGallery({ images, onImageClick, onCreateVariant, onCropImage, onGenerateVideo, onPreviewThumbnail }: ImageGalleryProps) {
+export function ImageGallery({ images: listedImages, onImageClick, onCreateVariant, onCropImage, onPreviewThumbnail }: ImageGalleryProps) {
+  // Layers and maps belong to the workbench of the image they came from.
+  const images = useMemo(() => listedImages.filter((img) => !isBuildingBlock(img)), [listedImages])
+  // Counted over the whole library: building blocks are not part of `images`.
+  const libraryImages = useGalleryStore((s) => s.images)
+  const derivedCounts = useMemo(() => countDerivedImages(libraryImages), [libraryImages])
   const scrollRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -49,7 +54,8 @@ export function ImageGallery({ images, onImageClick, onCreateVariant, onCropImag
   const aspectRatios = useMemo(
     () => images.map((img) => {
       if (img.isLoading || img.error) return 1 // square fallback for loading/error
-      return parseAspectRatio(img.aspectRatio)
+      // The measured pixels are exact; the stored ratio can be `auto`.
+      return img.width && img.height ? img.width / img.height : parseAspectRatio(img.aspectRatio)
     }),
     [images]
   )
@@ -69,7 +75,7 @@ export function ImageGallery({ images, onImageClick, onCreateVariant, onCropImag
   const handlePreview = useCallback(
     (imageId: string) => {
       if (!onPreviewThumbnail) return
-      const thumbnails = completedImages.filter((img) => img.type !== 'video' && isThumbnailImage(img))
+      const thumbnails = completedImages.filter(isThumbnailImage)
       const idx = thumbnails.findIndex((img) => img.id === imageId)
       if (idx >= 0) onPreviewThumbnail(thumbnails, idx)
     },
@@ -104,7 +110,8 @@ export function ImageGallery({ images, onImageClick, onCreateVariant, onCropImag
                   onClick={handleCardClick}
                   onCreateVariant={onCreateVariant}
                   onCropImage={onCropImage}
-                  onGenerateVideo={onGenerateVideo}
+                  style={{ animationDelay: `${Math.min(item.index, 14) * 35}ms` }}
+                  derivedCount={derivedCounts.get(image.id)}
                   onPreviewThumbnail={onPreviewThumbnail && isThumbnailImage(image) ? handlePreview : undefined}
                 />
               </div>

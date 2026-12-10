@@ -1,39 +1,25 @@
 import { getReuseImageReferences } from '../../../../shared/reuse-references'
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { Plus, Send } from 'lucide-react'
+import { Palette, Plus, X } from 'lucide-react'
 import { useImageGeneration } from '../../hooks/useImageGeneration'
 import { useMentionEditor } from '../../hooks/useMentionEditor'
 import { useSettingsStore } from '../../stores/settings-store'
 import { collectionMention, imageMention } from '../../../../shared/reference-mentions'
-import type {
-  AspectRatio,
-  Resolution,
-  GptImageQuality,
-  ThumbnailStyle,
-  LogoStyle,
-  FalBackground,
-  FalInputFidelity,
-  OutputFormat,
-} from '../../types/api'
+import type { ThumbnailFollowUp, ThumbnailStyle, LogoStyle } from '../../types/api'
 import {
-  DEFAULT_MODEL,
-  DEFAULT_THUMBNAIL_MODEL,
-  DEFAULT_LOGO_MODEL,
-  getCombinedCapabilities,
-  getModel,
-  normalizeGptImageSize,
-  toGptImageSize,
-  normalizeModelId,
-  isThumbnailModel,
-  isLogoModel,
+  AVAILABLE_MODELS,
+  ASPECT_RATIOS,
+  RESOLUTIONS,
+  THINKING_LEVELS,
+  THUMBNAIL_ASPECT_RATIO,
+  THUMBNAIL_FOLLOW_UPS,
+  THUMBNAIL_RESOLUTION,
+  THUMBNAIL_STYLES,
+  LOGO_STYLES,
   buildThumbnailSystemPrompt,
   buildLogoSystemPrompt,
-  THUMBNAIL_ASPECT_RATIO,
-  THUMBNAIL_RESOLUTION,
-  THUMBNAIL_GPT_IMAGE_SIZE,
-  LOGO_BACKGROUND,
-  LOGO_OUTPUT_FORMAT,
-  LOGO_DEFAULT_ASPECT_RATIO,
+  resolveAspectRatio,
+  resolveResolution,
 } from '../../types/api'
 import { PrintControls } from '../print/PrintControls'
 import { PRINT_FORMATS, PRINT_STYLES, DEFAULT_PRINT_FORMAT, DEFAULT_PRINT_STYLE, preparePrintFormat, buildPrintSystemPrompt, buildPrintArtworkPrompt, type PrintFormat, type PrintStyle } from '../../../../shared/print-prompt'
@@ -44,7 +30,7 @@ import { useThumbnailProjectsStore } from '../../stores/thumbnail-projects-store
 import { useThumbnailMetaPromptsStore } from '../../stores/thumbnail-meta-prompts-store'
 import { cn } from '../../lib/utils'
 import { logger } from '../../lib/logger'
-import { useLiveDraft } from '../../automation/live-drafts'
+import { useLiveDraft, type DraftMode } from '../../automation/live-drafts'
 import { rejectDraftFields, resolveDraftReference } from '../../automation/draft-tools'
 import { prepareCanvasSketch, buildCanvasPrompt, CANVAS_SKETCH_REFERENCE_LABEL } from '../../lib/canvas-generation'
 import { compressImage } from '../../lib/image-utils'
@@ -52,7 +38,11 @@ import { useCropStore } from '../../stores/crop-store'
 import { AttachmentStrip, type CollectionRef } from './AttachmentStrip'
 import { MentionPopup } from './MentionPopup'
 import { ControlsRow } from './ControlsRow'
+import { AttachMenu, ContextToken } from './AttachMenu'
+import { MODE_FIELDS, draftFieldsFor, estimateComposerCost, estimateLayersFollowUpCost, initialComposerSettings, isContextSource, resultOfRequest, resultRequest, type ComposerSettings } from './composer'
 import { usePresetsStore } from '../../stores/presets-store'
+import { useGalleryStore } from '../../stores/gallery-store'
+import { Aura } from '../shared/FluidField'
 
 export interface CanvasContext {
   getCanvasBase64: () => string | null
@@ -62,65 +52,59 @@ export interface CanvasContext {
 interface PromptBarProps {
   onSettingsClick?: () => void
   onCollectionsClick?: () => void
-  onPresetsManage?: () => void
   onQueueClick?: () => void
   canvasContext?: CanvasContext
-  initialModels?: string[]
   onCanvasClick?: () => void
   /**
-   * Thumbnail mode: format is locked to 16:9 / 2K, the model list is filtered,
-   * and the thumbnail system prompt rides along with every request. Everything
-   * else — references, @-mentions, drag & drop, collections — stays identical.
+   * Thumbnail mode: format is locked to 16:9 / 2K and the thumbnail system
+   * prompt rides along with every request. Everything else — references,
+   * @-mentions, drag & drop, collections — stays identical.
    */
   thumbnailMode?: boolean
   /**
-   * Logo mode: the model list is filtered to the ones with a `background`
-   * field, the background is transparent and the output format is PNG, and the
-   * logo rules ride along with every request. References, @-mentions, drag &
-   * drop and collections stay identical.
+   * Logo mode: the background starts transparent, the file is a PNG or a real
+   * vector graphic, and the logo rules ride along with every request.
    */
-  printMode?: boolean
   logoMode?: boolean
+  /** Print mode: the print format decides the ratio and the print rules ride along. */
+  printMode?: boolean
 }
 
-export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage, onQueueClick, canvasContext, initialModels, onCanvasClick, thumbnailMode, logoMode, printMode }: PromptBarProps = {}) {
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>(
-    thumbnailMode ? '16:9' : logoMode ? (LOGO_DEFAULT_ASPECT_RATIO as AspectRatio) : useSettingsStore.getState().defaultAspectRatio as AspectRatio
-  )
-  const [customRatio, setCustomRatio] = useState<string>('4:3')
-  const [resolution, setResolution] = useState<Resolution>(logoMode ? '1K' : useSettingsStore.getState().defaultResolution as Resolution)
-  const [imageCount, setImageCount] = useState(useSettingsStore.getState().defaultImageCount)
-  const [selectedModels, setSelectedModels] = useState<string[]>(() => {
-    const fallback = thumbnailMode
-      ? DEFAULT_THUMBNAIL_MODEL
-      : logoMode
-        ? DEFAULT_LOGO_MODEL
-        : useSettingsStore.getState().defaultModel || DEFAULT_MODEL
-    const requested = (initialModels ?? [fallback]).map(normalizeModelId)
-    if (thumbnailMode) {
-      // A model that cannot do 2K has no place here — fall back rather than fail.
-      const usable = requested.filter(isThumbnailModel)
-      return usable.length > 0 ? usable : [DEFAULT_THUMBNAIL_MODEL]
-    }
-    if (logoMode) {
-      // Without a `background` field there is no transparency, and without
-      // transparency there is no logo mode.
-      const usable = requested.filter(isLogoModel)
-      return usable.length > 0 ? usable : [DEFAULT_LOGO_MODEL]
-    }
-    return requested
-  })
+const MODEL = AVAILABLE_MODELS[0]
+type ThumbnailSettingKey = 'thumbnailCompositing' | 'thumbnailFollowUp'
+const MAX_SEED = 2147483647
+
+function oneOf<T extends string>(value: string, allowed: readonly T[], name: string): T {
+  if (!(allowed as readonly string[]).includes(value)) throw new Error(`${name} must be one of: ${allowed.join(', ')}.`)
+  return value as T
+}
+
+function contextSource(value: string, name: string): string {
+  const source = value.trim()
+  if (source && !isContextSource(source)) throw new Error(`${name} must be an http(s) link or an absolute local file path of at most ${MODEL.maxContextFileBytes / (1024 * 1024)} MB. Pass an empty string to clear it.`)
+  return source
+}
+
+export function PromptBar({ onSettingsClick, onCollectionsClick, onQueueClick, canvasContext, onCanvasClick, thumbnailMode, logoMode, printMode }: PromptBarProps = {}) {
+  const mode: DraftMode = canvasContext ? 'canvas' : thumbnailMode ? 'thumbnail' : logoMode ? 'logo' : printMode ? 'print' : 'image'
+  const fields = MODE_FIELDS[mode]
+  const [settings, setSettings] = useState(() => initialComposerSettings(mode))
+  const [problem, setProblem] = useState<string>()
+
   const thumbnailCompositing = useSettingsStore(s => s.thumbnailCompositing)
-  const [thumbnailSaveError, setThumbnailSaveError] = useState<string>()
-  const saveThumbnailCompositing = async (value: boolean) => {
+  const thumbnailFollowUp = useSettingsStore(s => s.thumbnailFollowUp)
+  const [thumbnailSaveError, setThumbnailSaveError] = useState<{ key: ThumbnailSettingKey; message: string }>()
+  const saveThumbnailSetting = async <K extends ThumbnailSettingKey>(key: K, value: K extends 'thumbnailCompositing' ? boolean : ThumbnailFollowUp) => {
     try {
-      await useSettingsStore.getState().setSetting('thumbnailCompositing', value)
+      await useSettingsStore.getState().setSetting(key, value as never)
       setThumbnailSaveError(undefined)
     } catch (error) {
-      setThumbnailSaveError(error instanceof Error ? error.message : 'Photoshop-Look konnte nicht gespeichert werden.')
+      setThumbnailSaveError({ key, message: error instanceof Error ? error.message : 'Die Thumbnail-Einstellung konnte nicht gespeichert werden.' })
       throw error
     }
   }
+  // The control already shows the failure; MCP callers get the rejection itself.
+  const changeThumbnailSetting: typeof saveThumbnailSetting = (key, value) => saveThumbnailSetting(key, value).catch(error => logger.warn('PromptBar', `Setting ${key} was not saved`, error))
   const [thumbnailStyle, setThumbnailStyle] = useState<ThumbnailStyle>('auto')
   const [printFormat, setPrintFormat] = useState<PrintFormat>(useSettingsStore.getState().defaultPrintFormat ?? DEFAULT_PRINT_FORMAT)
   const [printStyle, setPrintStyle] = useState<PrintStyle>(useSettingsStore.getState().defaultPrintStyle ?? DEFAULT_PRINT_STYLE)
@@ -150,42 +134,18 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
       }
     }
   }
-  const changePrintFormat = (value: PrintFormat) => { setPrintFormat(value); setSizeError(undefined); void savePrintSetting('defaultPrintFormat', value) }
+  const changePrintFormat = (value: PrintFormat) => { setPrintFormat(value); void savePrintSetting('defaultPrintFormat', value) }
   const changePrintStyle = (value: PrintStyle) => { setPrintStyle(value); void savePrintSetting('defaultPrintStyle', value) }
   const changePrintMetaPrompt = (value: string) => { setPrintMetaPrompt(value); void savePrintSetting('printPrompt', value) }
   const [logoStyle, setLogoStyle] = useState<LogoStyle>('auto')
-  const [background, setBackground] = useState<FalBackground>(
-    logoMode ? LOGO_BACKGROUND : 'auto'
-  )
-  const [inputFidelity, setInputFidelity] = useState<FalInputFidelity>('high')
   const [isDragOver, setIsDragOver] = useState(false)
-  const [quality, setQuality] = useState<GptImageQuality>('high')
-  const [seed, setSeed] = useState<number | undefined>(undefined)
-  const [imageSize, setImageSize] = useState<{ width: number; height: number } | undefined>()
-  const [sizeError, setSizeError] = useState<string | undefined>()
-  const [outputFormat, setOutputFormat] = useState<OutputFormat>('png')
-  const [outputCompression, setOutputCompression] = useState<number | undefined>()
-  const changeFormat = (format: OutputFormat) => {
-    setOutputFormat(format)
-    if (format === 'png') setOutputCompression(undefined)
-    if (format === 'jpeg' && background === 'transparent') setBackground('opaque')
-  }
-  const changeBackground = (value: FalBackground) => {
-    setBackground(value)
-    if (value === 'transparent' && outputFormat === 'jpeg') changeFormat('png')
-  }
-  const changeModels = (models: string[]) => {
-    const caps = getCombinedCapabilities(models)
-    setSelectedModels(models)
-    setImageCount(count => Math.min(count, caps.maxImagesPerRequest))
-    if (!caps.supportsCustomImageSize) { setImageSize(undefined); setSizeError(undefined) }
-    if (!caps.supportsOutputCompression) setOutputCompression(undefined)
-    if (!caps.supportsBackground) setBackground('auto')
-    if (!caps.qualities?.includes(quality)) setQuality('high')
-    if (!caps.supportsSeed) setSeed(undefined)
-  }
 
-  const printOutput = printMode ? preparePrintFormat(printFormat, selectedModels, { aspectRatio: aspectRatio === 'custom' ? customRatio : aspectRatio, resolution, imageSize }) : undefined
+  const changeSettings = (patch: Partial<ComposerSettings>) => {
+    setProblem(undefined)
+    setSettings(current => ({ ...current, ...patch }))
+    // A ratio chosen by hand replaces the ratio a print format implies.
+    if (printMode && patch.aspectRatio !== undefined) changePrintFormat('custom')
+  }
 
   const {
     editorRef,
@@ -216,29 +176,67 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
 
   const { generate } = useImageGeneration()
   const falApiKey = useSettingsStore((s) => s.falApiKey)
+  const busy = useGalleryStore((state) => state.images.some((image) => image.isLoading))
   const hydrated = useSettingsStore((s) => s.hydrated)
   const defaultsHydrated = useRef(useSettingsStore.getState().hydrated)
   useEffect(() => {
     if (!hydrated || defaultsHydrated.current) return
     defaultsHydrated.current = true
-    const settings = useSettingsStore.getState()
-    setImageCount(settings.defaultImageCount)
-    if (printMode) { setPrintFormat(settings.defaultPrintFormat); setPrintStyle(settings.defaultPrintStyle); setPrintMetaPrompt(settings.printPrompt) }
-    if (!thumbnailMode && !logoMode) {
-      setAspectRatio(settings.defaultAspectRatio as AspectRatio)
-      setResolution(settings.defaultResolution as Resolution)
-      if (!initialModels?.length) setSelectedModels([normalizeModelId(settings.defaultModel)])
-    }
-  }, [hydrated, thumbnailMode, logoMode, printMode, initialModels])
-  const presets = usePresetsStore((s) => s.presets)
-  // The active preset lives in its store — the selector writes it there, and
-  // reading it here is what actually applies the suffix on submit.
-  const activePresetId = usePresetsStore((s) => s.activePresetId)
+    const saved = useSettingsStore.getState()
+    setSettings(initialComposerSettings(mode))
+    if (printMode) { setPrintFormat(saved.defaultPrintFormat); setPrintStyle(saved.defaultPrintStyle); setPrintMetaPrompt(saved.printPrompt) }
+  }, [hydrated, mode, printMode])
+  // The active style lives in its store: the styles sheet and MCP choose it there, every composer appends its suffix.
+  const activePreset = usePresetsStore((s) => s.presets.find(preset => preset.id === s.activePresetId))
+  const activeMetaPromptId = useThumbnailMetaPromptsStore((s) => s.activeId)
   const activeProjectId = useThumbnailProjectsStore((s) => s.activeProjectId)
   const projects = useThumbnailProjectsStore((s) => s.projects)
   const activeProject = thumbnailMode && activeProjectId
     ? projects.find((p) => p.id === activeProjectId) ?? null
     : null
+
+  // ── What the request is sent with ─────────────────────────────────
+
+  const vector = settings.result === 'vector'
+  const printOutput = printMode ? preparePrintFormat(printFormat, settings) : undefined
+  const projectVideoUrl = activeProject?.videoUrl?.trim() ?? ''
+  const effective: ComposerSettings = {
+    ...settings,
+    aspectRatio: thumbnailMode ? THUMBNAIL_ASPECT_RATIO : printOutput?.aspectRatio ?? settings.aspectRatio,
+    resolution: thumbnailMode ? THUMBNAIL_RESOLUTION : printOutput?.resolution ?? settings.resolution,
+    webSearch: !vector && settings.webSearch,
+    imageSearch: !vector && settings.imageSearch,
+    videoUrl: vector ? '' : settings.videoUrl || projectVideoUrl,
+    pdfUrl: vector ? '' : settings.pdfUrl,
+  }
+  const followUpActive = !!thumbnailMode && !vector && thumbnailFollowUp === 'layers'
+  const referenceCount = imageRefs.length + collectionRefs.reduce((sum, c) => sum + c.images.length, 0)
+  const estimatedCostUsd = estimateComposerCost(effective, referenceCount)
+  const followUpCostUsd = estimateLayersFollowUpCost(settings.imageCount)
+  const contextInvalid = [effective.videoUrl, effective.pdfUrl].some(value => value !== '' && !isContextSource(value))
+
+  /** The prompts exactly as a submission sends them; the live draft reports the same. */
+  const composeRequest = (text: string) => {
+    const finalPrompt = activePreset ? `${text}, ${activePreset.suffix}` : text
+    const hasRefs = imageRefs.length > 0 || collectionRefs.length > 0
+    const project = thumbnailMode ? useThumbnailProjectsStore.getState().getActiveProject() : null
+    const systemPrompt = thumbnailMode
+      ? buildThumbnailSystemPrompt({
+          style: thumbnailStyle, thumbnailCompositing, vector, separable: followUpActive,
+          // Rides along automatically — identity preservation whenever references exist.
+          faceFidelity: hasRefs,
+          videoTitle: project?.title,
+          videoAngle: project?.angle,
+          customMetaPrompt: useThumbnailMetaPromptsStore.getState().getActiveText(),
+        })
+      : logoMode
+        ? buildLogoSystemPrompt({ style: logoStyle, vector, transparent: settings.result === 'transparent', hasReferences: hasRefs })
+        : printMode
+          ? buildPrintSystemPrompt({ format: printFormat, style: printStyle, hasReferences: hasRefs, customMetaPrompt: printMetaPrompt, vector })
+          : undefined
+    const apiPrompt = canvasContext ? buildCanvasPrompt(finalPrompt, hasRefs) : printMode ? buildPrintArtworkPrompt(finalPrompt) : undefined
+    return { finalPrompt, systemPrompt, apiPrompt, project, hasRefs }
+  }
 
   // Consume pending crop references from the crop store
   const pendingCropRef = useCropStore((s) => s.pendingRef)
@@ -274,32 +272,17 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
     const version = ++referenceLoadVersion.current
     setReferenceError(null)
     setReferenceLoading(true)
+    setProblem(undefined)
     // Show the incoming prompt immediately, but never submit before its source loads.
     setDraftContent({ prompt: reuse.prompt, images: [], collections: [] })
-    if (!thumbnailMode && !logoMode) {
-      const model = normalizeModelId(reuse.model)
-      const config = getModel(model)
-      const caps = getCombinedCapabilities([model])
-      setSelectedModels([model])
-      setImageCount(count => Math.min(count, caps.maxImagesPerRequest))
-      setResolution(reuse.resolution && caps.resolutions.includes(reuse.resolution as Resolution)
-        ? reuse.resolution as Resolution : config.defaultResolution ?? caps.resolutions[0] ?? '1K')
-      setBackground(caps.supportsBackground ? reuse.background ?? 'auto' : 'auto')
-      setQuality(config.qualities?.includes(reuse.quality as GptImageQuality) ? reuse.quality as GptImageQuality : config.defaultQuality ?? 'high')
-      setImageSize(caps.supportsCustomImageSize ? reuse.imageSize : undefined)
-      setSizeError(undefined)
-      setOutputFormat(reuse.outputFormat ?? 'png')
-      setOutputCompression(caps.supportsOutputCompression ? reuse.outputCompression : undefined)
-      setSeed(caps.supportsSeed ? reuse.seed : undefined)
-      if (reuse.aspectRatio === 'auto' || caps.aspectRatios.includes(reuse.aspectRatio as never)) {
-        setAspectRatio(reuse.aspectRatio as AspectRatio)
-      } else if (reuse.aspectRatio && /^[1-9]\d*:[1-9]\d*$/.test(reuse.aspectRatio)) {
-        setAspectRatio('custom')
-        setCustomRatio(reuse.aspectRatio)
-      } else {
-        setAspectRatio(config.defaultAspectRatio ?? caps.aspectRatios[0] ?? '1:1')
-      }
-    }
+    setSettings(current => ({
+      ...current,
+      ...(fields.format && reuse.aspectRatio ? { aspectRatio: resolveAspectRatio(reuse.aspectRatio) } : {}),
+      ...(fields.format && reuse.resolution ? { resolution: resolveResolution(reuse.resolution) } : {}),
+      result: resultOfRequest(mode, reuse),
+      thinkingLevel: reuse.thinkingLevel ?? useSettingsStore.getState().defaultThinkingLevel,
+      seed: reuse.seed,
+    }))
     const collectionNames = [...new Set([...reuse.prompt.matchAll(/\[@([^\]]+)\]/g)].map(match => match[1]))]
     const nextCollections: CollectionRef[] = collectionNames.flatMap(name => {
       const collection = collections.find(item => item.name === name)
@@ -309,10 +292,10 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
     const references = getReuseImageReferences({ prompt: reuse.prompt, attachments: reuse.attachmentFilePaths, labeledAttachments: reuse.labeledAttachments })
     void (async () => {
       try {
-        if (thumbnailMode && reuse.thumbnailCompositing !== undefined) await saveThumbnailCompositing(reuse.thumbnailCompositing)
+        if (thumbnailMode && reuse.thumbnailCompositing !== undefined) await saveThumbnailSetting('thumbnailCompositing', reuse.thumbnailCompositing)
         const images = await Promise.all(references.map(async ({ source: path, name }) => {
-          // Live generations retain embedded reference snapshots; older histories
-          // are migrated to internal files at startup. Both are valid sources.
+          // References are embedded snapshots within a session and internal
+          // files once a history has been loaded. Both are valid sources.
           const result = path.startsWith('data:image/')
             ? { success: true, base64DataUrl: path }
             : await window.api.readImage(path)
@@ -329,99 +312,53 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
         setReferenceLoading(false)
       }
     })()
-  }, [pendingReuse, consumePendingReuse, collections, setDraftContent, thumbnailMode, logoMode, printMode])
+  }, [pendingReuse, consumePendingReuse, collections, setDraftContent, thumbnailMode, printMode, mode, fields])
 
   // ── Submit ────────────────────────────────────────────────────────
 
-  const handleSubmit = useCallback(async () => {
+  /** Starts the request and returns its gallery job ids; nothing while the draft is not ready. */
+  const submit = async (): Promise<string[] | undefined> => {
     const text = getPromptText()
     if (!text || !falApiKey || referenceLoading || referenceError) return
-    if (sizeError) throw new Error(sizeError)
+    if (contextInvalid) return
 
     const { attachments, labeledAttachments } = await buildAttachments()
+    const { finalPrompt, systemPrompt, apiPrompt, project, hasRefs } = composeRequest(text)
 
-    // Inject canvas context if present
     let canvasSketchPath: string | undefined
     if (canvasContext) {
       const canvasBase64 = canvasContext.getCanvasBase64()
-      if (!canvasBase64) return // empty canvas
-
-      try {
-        const preparedSketch = await prepareCanvasSketch(canvasBase64)
-        const compressedCanvas = preparedSketch.compressedCanvas
-        canvasSketchPath = preparedSketch.canvasSketchPath
-
-        attachments.unshift(compressedCanvas)
-        labeledAttachments.unshift(
-          { label: CANVAS_SKETCH_REFERENCE_LABEL, images: [compressedCanvas] },
-        )
-      } catch (err) {
-        console.error('Failed to prepare canvas image', err)
-        return
-      }
+      if (!canvasBase64) return
+      const sketch = await prepareCanvasSketch(canvasBase64)
+      canvasSketchPath = sketch.canvasSketchPath
+      attachments.unshift(sketch.compressedCanvas)
+      labeledAttachments.unshift({ label: CANVAS_SKETCH_REFERENCE_LABEL, images: [sketch.compressedCanvas] })
     }
-
-    // Apply active preset suffix
-    const activePreset = activePresetId ? presets.find(p => p.id === activePresetId) : null
-    const finalPrompt = activePreset ? `${text}, ${activePreset.suffix}` : text
-
-    let apiPromptText: string | undefined
-
-    // Build separate API prompt for canvas mode
-    if (canvasContext) {
-      const hasUserRefs = imageRefs.length > 0 || collectionRefs.length > 0
-      apiPromptText = buildCanvasPrompt(finalPrompt, hasUserRefs)
-    }
-
-    const resolvedAspectRatio = aspectRatio === 'custom' ? customRatio : aspectRatio
-
-    // Thumbnail mode adds the rules the user should not have to retype, and
-    // pins the format YouTube needs.
-    const project = thumbnailMode ? useThumbnailProjectsStore.getState().getActiveProject() : null
-    const hasRefs = imageRefs.length > 0 || collectionRefs.length > 0
-    const thumbnailSystemPrompt = thumbnailMode
-      ? buildThumbnailSystemPrompt({
-          style: thumbnailStyle, thumbnailCompositing,
-          // Rides along automatically — identity preservation whenever references exist.
-          faceFidelity: hasRefs,
-          videoTitle: project?.title,
-          videoAngle: project?.angle,
-          customMetaPrompt: useThumbnailMetaPromptsStore.getState().getActiveText(),
-        })
-      : undefined
-
-    // Logo mode does the same for its own rules, and pins the two fields that
-    // make an actual logo file: a transparent background and a PNG to hold it.
-    const logoSystemPrompt = logoMode
-      ? buildLogoSystemPrompt({
-          style: logoStyle,
-          transparent: background === 'transparent',
-          hasReferences: hasRefs,
-        })
-      : undefined
 
     const jobIds = generate({
       prompt: canvasContext ? `Canvas: ${text}` : finalPrompt,
-      apiPrompt: apiPromptText || undefined,
-      aspectRatio: printOutput?.aspectRatio ?? (thumbnailMode ? THUMBNAIL_ASPECT_RATIO : resolvedAspectRatio),
-      resolution: printOutput?.resolution ?? (thumbnailMode ? THUMBNAIL_RESOLUTION : resolution),
-      imageCount,
+      apiPrompt,
+      systemPrompt,
+      ...resultRequest(mode, settings.result),
+      aspectRatio: effective.aspectRatio,
+      resolution: effective.resolution,
+      imageCount: settings.imageCount,
       attachments: attachments.length > 0 ? attachments : undefined,
       labeledAttachments: labeledAttachments.length > 0 ? labeledAttachments : undefined,
-      models: selectedModels,
-      seed,
-      quality,
+      seed: settings.seed,
+      thinkingLevel: settings.thinkingLevel,
+      ...(vector ? {} : {
+        webSearch: effective.webSearch || undefined,
+        imageSearch: effective.imageSearch || undefined,
+        videoUrl: effective.videoUrl || undefined,
+        pdfUrl: effective.pdfUrl || undefined,
+      }),
       canvasSketchPath,
-      systemPrompt: printMode ? buildPrintSystemPrompt({ format: printFormat, style: printStyle, hasReferences: hasRefs, customMetaPrompt: printMetaPrompt }) : thumbnailSystemPrompt ?? logoSystemPrompt,
-      imageSize: printOutput ? printOutput.imageSize : thumbnailMode ? { ...THUMBNAIL_GPT_IMAGE_SIZE } : imageSize,
-      projectId: thumbnailMode ? (project?.id ?? undefined) : undefined,
-      thumbnailStyle: thumbnailMode ? thumbnailStyle : undefined, thumbnailCompositing: thumbnailMode ? thumbnailCompositing : undefined,
+      projectId: thumbnailMode ? project?.id : undefined,
+      thumbnailStyle: thumbnailMode ? thumbnailStyle : undefined,
+      thumbnailCompositing: thumbnailMode ? thumbnailCompositing : undefined,
       faceFidelity: thumbnailMode ? hasRefs : undefined,
-      background,
-      // Transparency only survives in a format that has an alpha channel.
-      outputFormat: logoMode ? LOGO_OUTPUT_FORMAT : outputFormat,
-      outputCompression: logoMode ? undefined : outputCompression,
-      inputFidelity,
+      followUp: followUpActive ? 'layers' : undefined,
       isPrint: printMode || undefined,
       printFormat: printMode ? printFormat : undefined,
       printStyle: printMode ? printStyle : undefined,
@@ -430,70 +367,104 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
       logoStyle: logoMode ? logoStyle : undefined,
     })
 
-    // Close canvas modal after generating
-    if (canvasContext) {
-      canvasContext.onClose()
-    }
+    if (canvasContext) canvasContext.onClose()
     return jobIds
-  }, [getPromptText, falApiKey, referenceLoading, referenceError, buildAttachments, imageRefs, collectionRefs, generate, aspectRatio, customRatio, resolution, imageCount, selectedModels, quality, seed, activePresetId, presets, canvasContext, thumbnailMode, thumbnailStyle, thumbnailCompositing, logoMode, logoStyle, background, inputFidelity, imageSize, sizeError, outputFormat, outputCompression, printMode, printFormat, printStyle, printMetaPrompt, printOutput])
+  }
+
+  const handleSubmit = () => {
+    setProblem(undefined)
+    void submit().catch((error) => {
+      logger.error('PromptBar', 'Submission failed', error)
+      setProblem(error instanceof Error ? error.message : 'Die Generierung konnte nicht gestartet werden.')
+    })
+  }
+
+  const ready = !!promptText && !!falApiKey && !referenceLoading && !referenceError && !contextInvalid
 
   useLiveDraft({
-    mode: canvasContext ? 'canvas' : thumbnailMode ? 'thumbnail' : logoMode ? 'logo' : printMode ? 'print' : 'image',
+    mode,
     read: () => {
-      const project = thumbnailMode ? useThumbnailProjectsStore.getState().getActiveProject() : null
-      const hasRefs = imageRefs.length > 0 || collectionRefs.length > 0
       const text = getPromptText()
-      const preset = usePresetsStore.getState().presets.find(p => p.id === usePresetsStore.getState().activePresetId)
+      const { finalPrompt, systemPrompt, apiPrompt, project } = composeRequest(text)
       return {
-        mode: canvasContext ? 'canvas' : thumbnailMode ? 'thumbnail' : logoMode ? 'logo' : printMode ? 'print' : 'image',
-        prompt: text, models: selectedModels, aspectRatio: printOutput?.aspectRatio ?? (thumbnailMode ? '16:9' : aspectRatio === 'custom' ? customRatio : aspectRatio),
-        resolution: printOutput?.resolution ?? (thumbnailMode ? '2K' : resolution), imageCount, quality, seed: seed ?? null,
-        imageSize: printOutput ? printOutput.imageSize ?? null : thumbnailMode ? THUMBNAIL_GPT_IMAGE_SIZE : imageSize ?? null,
-        printFormat: printMode ? printFormat : undefined, printStyle: printMode ? printStyle : undefined, printMetaPrompt: printMode ? printMetaPrompt : undefined,
-        resolvedImageSize: printOutput?.imageSize ?? (selectedModels.every(id => getModel(id).imageSizeMode === 'pixels') ? thumbnailMode ? THUMBNAIL_GPT_IMAGE_SIZE : imageSize ?? toGptImageSize(aspectRatio === 'custom' ? customRatio : aspectRatio, resolution) : null),
-        outputFormat: logoMode ? 'png' : outputFormat, outputCompression: outputCompression ?? null, sizeError: sizeError ?? null,
-        background, thumbnailStyle: thumbnailMode ? thumbnailStyle : undefined, thumbnailCompositing: thumbnailMode ? thumbnailCompositing : undefined, logoStyle: logoMode ? logoStyle : undefined,
+        mode,
+        prompt: text,
+        aspectRatio: effective.aspectRatio,
+        resolution: effective.resolution,
+        imageCount: settings.imageCount,
+        thinkingLevel: settings.thinkingLevel,
+        result: settings.result,
+        webSearch: effective.webSearch,
+        imageSearch: effective.imageSearch,
+        videoUrl: effective.videoUrl || null,
+        videoUrlSource: !effective.videoUrl ? null : settings.videoUrl ? 'draft' : 'project',
+        pdfUrl: effective.pdfUrl || null,
+        seed: settings.seed ?? null,
+        thumbnailStyle: thumbnailMode ? thumbnailStyle : undefined,
+        thumbnailCompositing: thumbnailMode ? thumbnailCompositing : undefined,
+        thumbnailFollowUp: thumbnailMode ? thumbnailFollowUp : undefined,
+        followUp: followUpActive ? { id: 'layers', billing: 'A second, separately billed layers job runs on every finished thumbnail.', estimatedCostUsd: followUpCostUsd, costBasis: 'list-price-estimate' } : null,
+        printFormat: printMode ? printFormat : undefined,
+        printStyle: printMode ? printStyle : undefined,
+        printMetaPrompt: printMode ? printMetaPrompt : undefined,
+        logoStyle: logoMode ? logoStyle : undefined,
         references: imageRefs.map(ref => ({ id: ref.id, name: ref.name, promptReference: imageMention(ref.name), mimeType: /^data:([^;]+)/.exec(ref.base64)?.[1] })),
         collections: collectionRefs.map(ref => ({ id: ref.id, collectionId: ref.collectionId, name: ref.name, promptReference: collectionMention(ref.name), imageCount: ref.images.length })),
-        activePresetId: usePresetsStore.getState().activePresetId, finalPrompt: preset ? `${text}, ${preset.suffix}` : text,
-        apiPrompt: printMode ? buildPrintArtworkPrompt(preset ? `${text}, ${preset.suffix}` : text) : undefined,
-        project, activeMetaPromptId: thumbnailMode ? useThumbnailMetaPromptsStore.getState().activeId : undefined,
-        systemPrompt: thumbnailMode ? buildThumbnailSystemPrompt({ style: thumbnailStyle, thumbnailCompositing, faceFidelity: hasRefs, videoTitle: project?.title, videoAngle: project?.angle, customMetaPrompt: useThumbnailMetaPromptsStore.getState().getActiveText() })
-          : logoMode ? buildLogoSystemPrompt({ style: logoStyle, transparent: background === 'transparent', hasReferences: hasRefs }) : printMode ? buildPrintSystemPrompt({ format: printFormat, style: printStyle, hasReferences: hasRefs, customMetaPrompt: printMetaPrompt }) : undefined,
-        capabilities: getCombinedCapabilities(selectedModels),
-        ready: !!text && !!useSettingsStore.getState().falApiKey && !referenceLoading && !referenceError && !sizeError,
+        activePreset: activePreset ? { id: activePreset.id, name: activePreset.name, suffix: activePreset.suffix } : null,
+        finalPrompt,
+        apiPrompt: apiPrompt ?? finalPrompt,
+        systemPrompt,
+        project,
+        activeMetaPromptId: thumbnailMode ? activeMetaPromptId : undefined,
+        estimatedCostUsd,
+        costBasis: 'list-price-estimate',
+        capabilities: {
+          model: MODEL.id,
+          editableFields: draftFieldsFor(mode, vector),
+          aspectRatios: fields.format ? MODEL.aspectRatios : [THUMBNAIL_ASPECT_RATIO],
+          resolutions: fields.format ? MODEL.resolutions : [THUMBNAIL_RESOLUTION],
+          thinkingLevels: MODEL.thinkingLevels,
+          results: fields.results,
+          maxImagesPerRequest: MODEL.maxImagesPerRequest,
+          maxReferenceImages: MODEL.maxReferenceImages,
+          maxContextFileBytes: MODEL.maxContextFileBytes,
+        },
+        ready,
         referenceLoadStatus: referenceLoading ? 'loading' : referenceError ? 'error' : 'ready',
         referenceError,
-          contextRequirement: canvasContext ? 'Canvas must contain a sketch' : undefined,
+        contextRequirement: canvasContext ? 'Canvas must contain a sketch' : undefined,
       }
     },
     update: async patch => {
-      const common = ['prompt', 'models', 'imageCount', 'references', 'collectionIds'] as const
-      const formatFields = ['outputFormat', 'outputCompression', 'clearOutputCompression'] as const
-      const sizeFields = ['imageSize', 'clearImageSize', 'aspectRatio', 'resolution'] as const
-      rejectDraftFields(patch, thumbnailMode ? [...common, 'thumbnailStyle', 'thumbnailCompositing', 'quality', ...formatFields] : logoMode ? [...common, 'logoStyle', 'background', 'quality', ...sizeFields] : [...common, 'quality', 'seed', 'clearSeed', 'background', ...sizeFields, ...formatFields, ...(printMode ? ['printFormat', 'printStyle', 'printMetaPrompt'] as const : [])])
-      if (patch.printFormat !== undefined && !PRINT_FORMATS.some(f => f.id === patch.printFormat)) throw new Error('Unknown print format')
-      if (patch.printStyle !== undefined && !PRINT_STYLES.some(f => f.id === patch.printStyle)) throw new Error('Unknown print style')
-      const models = patch.models ?? selectedModels
-      if (new Set(models).size !== models.length) throw new Error('Select each model only once')
-      if (thumbnailMode && models.some(id => !isThumbnailModel(id))) throw new Error('This model is unavailable in thumbnail mode')
-      if (logoMode && models.some(id => !isLogoModel(id))) throw new Error('This model is unavailable in logo mode')
-      const caps = getCombinedCapabilities(models)
-      if (patch.imageCount !== undefined && patch.imageCount > caps.maxImagesPerRequest) throw new Error(`Selected models allow at most ${caps.maxImagesPerRequest} images per request`)
-      if (patch.resolution !== undefined && !caps.resolutions.includes(patch.resolution as Resolution)) throw new Error(`Resolution must be one of ${caps.resolutions.join(', ')}`)
-      if (patch.quality !== undefined && !caps.qualities?.includes(patch.quality)) throw new Error('Quality control is unavailable for the selected models or this quality is unsupported')
-      if (patch.seed !== undefined && !caps.supportsSeed) throw new Error('Selected models do not support a seed')
-      if (patch.seed !== undefined && patch.clearSeed) throw new Error('Specify seed or clearSeed, not both')
-      if (patch.background !== undefined && !caps.supportsBackground) throw new Error('Selected models do not support background control')
-      if (patch.inputFidelity !== undefined && !caps.supportsInputFidelity) throw new Error('Selected models do not support input fidelity')
-      if (patch.imageSize && patch.clearImageSize) throw new Error('Specify imageSize or clearImageSize, not both')
-      if (patch.imageSize && !caps.supportsCustomImageSize) throw new Error('Custom pixel sizes require pixel-capable models only')
-      const nextSize = patch.clearImageSize || !caps.supportsCustomImageSize ? undefined : patch.imageSize ? normalizeGptImageSize(patch.imageSize) : imageSize
-      const nextFormat = patch.outputFormat ?? outputFormat
-      const nextBackground = patch.background ?? (caps.supportsBackground ? background : 'auto')
-      if (nextFormat === 'jpeg' && nextBackground === 'transparent') throw new Error('JPEG cannot preserve transparency. Choose PNG or WebP.')
-      if (patch.outputCompression !== undefined && patch.clearOutputCompression) throw new Error('Specify outputCompression or clearOutputCompression, not both')
-      if (patch.outputCompression !== undefined && (!caps.supportsOutputCompression || !['jpeg', 'webp'].includes(nextFormat))) throw new Error('Compression requires a supported model and JPEG or WebP')
+      const result = patch.result === undefined ? settings.result : oneOf(patch.result, fields.results, 'result')
+      if (result === 'vector') {
+        const rasterOnly = (['webSearch', 'imageSearch', 'videoUrl', 'pdfUrl'] as const).filter(key => patch[key] !== undefined)
+        if (rasterOnly.length) throw new Error(`${rasterOnly.join(', ')} ${rasterOnly.length === 1 ? 'is' : 'are'} not available while result is "vector" (layered SVG). Set result to "image" or "transparent" to use ${rasterOnly.length === 1 ? 'it' : 'them'}.`)
+      }
+      rejectDraftFields(patch, draftFieldsFor(mode, result === 'vector'))
+      const next: Partial<ComposerSettings> = { result }
+      if (patch.aspectRatio !== undefined) next.aspectRatio = oneOf(patch.aspectRatio, ASPECT_RATIOS, 'aspectRatio')
+      if (patch.resolution !== undefined) next.resolution = oneOf(patch.resolution, RESOLUTIONS, 'resolution')
+      if (patch.thinkingLevel !== undefined) next.thinkingLevel = oneOf(patch.thinkingLevel, THINKING_LEVELS, 'thinkingLevel')
+      if (patch.imageCount !== undefined) {
+        if (!Number.isInteger(patch.imageCount) || patch.imageCount < 1 || patch.imageCount > MODEL.maxImagesPerRequest) throw new Error(`imageCount must be an integer from 1 to ${MODEL.maxImagesPerRequest}.`)
+        next.imageCount = patch.imageCount
+      }
+      if (patch.seed !== undefined && patch.clearSeed) throw new Error('Specify seed or clearSeed, not both.')
+      if (patch.seed !== undefined) {
+        if (!Number.isInteger(patch.seed) || patch.seed < 0 || patch.seed > MAX_SEED) throw new Error(`seed must be an integer from 0 to ${MAX_SEED}.`)
+        next.seed = patch.seed
+      }
+      if (patch.clearSeed) next.seed = undefined
+      if (patch.webSearch !== undefined) next.webSearch = patch.webSearch
+      if (patch.imageSearch !== undefined) next.imageSearch = patch.imageSearch
+      if (patch.videoUrl !== undefined) next.videoUrl = contextSource(patch.videoUrl, 'videoUrl')
+      if (patch.pdfUrl !== undefined) next.pdfUrl = contextSource(patch.pdfUrl, 'pdfUrl')
+      if (patch.thumbnailStyle !== undefined) oneOf(patch.thumbnailStyle, THUMBNAIL_STYLES.map(item => item.id), 'thumbnailStyle')
+      if (patch.thumbnailFollowUp !== undefined) oneOf(patch.thumbnailFollowUp, THUMBNAIL_FOLLOW_UPS.map(item => item.id), 'thumbnailFollowUp')
+      if (patch.logoStyle !== undefined) oneOf(patch.logoStyle, LOGO_STYLES.map(item => item.id), 'logoStyle')
+      if (patch.printFormat !== undefined) oneOf(patch.printFormat, PRINT_FORMATS.map(item => item.id), 'printFormat')
+      if (patch.printStyle !== undefined) oneOf(patch.printStyle, PRINT_STYLES.map(item => item.id), 'printStyle')
       // Resolve every reference before changing any UI state.
       const nextImages = patch.references === undefined ? undefined : await Promise.all(patch.references.map(async (source, index) => ({ id: crypto.randomUUID(), name: `Image ${index + 1}`, base64: await compressImage(await resolveDraftReference(source)) })))
       const nextCollections = patch.collectionIds === undefined ? undefined : [...new Set(patch.collectionIds)].map(id => {
@@ -507,39 +478,28 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
         setReferenceError(null)
       }
       if (patch.prompt !== undefined || nextImages || nextCollections) setDraftContent({ prompt: patch.prompt, images: nextImages, collections: nextCollections })
-      if (patch.models) changeModels(patch.models)
-      if (patch.imageSize || patch.clearImageSize) { setImageSize(nextSize); setSizeError(undefined) }
-      if (patch.outputFormat) setOutputFormat(nextFormat)
-      if (patch.outputCompression !== undefined || patch.clearOutputCompression || nextFormat === 'png' || !caps.supportsOutputCompression) setOutputCompression(patch.clearOutputCompression || nextFormat === 'png' || !caps.supportsOutputCompression ? undefined : patch.outputCompression)
-      if (patch.aspectRatio !== undefined) {
-        if (patch.aspectRatio === 'auto' || caps.aspectRatios.includes(patch.aspectRatio as never)) setAspectRatio(patch.aspectRatio as AspectRatio)
-        else { setAspectRatio('custom'); setCustomRatio(patch.aspectRatio) }
-      }
-      if (patch.resolution !== undefined) setResolution(patch.resolution as Resolution)
-      if (patch.imageCount !== undefined) setImageCount(patch.imageCount)
-      if (patch.quality !== undefined) setQuality(patch.quality)
-      if (patch.seed !== undefined || patch.clearSeed) setSeed(patch.clearSeed ? undefined : patch.seed)
-      if (patch.thumbnailCompositing !== undefined) await saveThumbnailCompositing(patch.thumbnailCompositing)
+      setProblem(undefined)
+      setSettings(current => ({ ...current, ...next }))
+      if (patch.thumbnailCompositing !== undefined) await saveThumbnailSetting('thumbnailCompositing', patch.thumbnailCompositing)
+      if (patch.thumbnailFollowUp !== undefined) await saveThumbnailSetting('thumbnailFollowUp', patch.thumbnailFollowUp)
       if (patch.thumbnailStyle !== undefined) setThumbnailStyle(patch.thumbnailStyle)
       if (patch.printFormat !== undefined) { setPrintFormat(patch.printFormat); await useSettingsStore.getState().setSetting('defaultPrintFormat', patch.printFormat) }
       if (patch.printStyle !== undefined) { setPrintStyle(patch.printStyle); await useSettingsStore.getState().setSetting('defaultPrintStyle', patch.printStyle) }
       if (patch.printMetaPrompt !== undefined) { setPrintMetaPrompt(patch.printMetaPrompt); await useSettingsStore.getState().setSetting('printPrompt', patch.printMetaPrompt) }
-      if (printMode && patch.printFormat === undefined && (patch.imageSize || patch.clearImageSize || patch.aspectRatio)) { setPrintFormat('custom'); await useSettingsStore.getState().setSetting('defaultPrintFormat', 'custom') }
+      if (printMode && patch.printFormat === undefined && patch.aspectRatio !== undefined) { setPrintFormat('custom'); await useSettingsStore.getState().setSetting('defaultPrintFormat', 'custom') }
       if (patch.logoStyle !== undefined) setLogoStyle(patch.logoStyle)
-      if (patch.background !== undefined) setBackground(nextBackground)
-      if (patch.inputFidelity !== undefined) setInputFidelity(patch.inputFidelity)
     },
     submit: () => {
-      if (referenceLoading) throw new Error('Ausgangsbild wird noch geladen. Lies get_draft erneut, bis referenceLoadStatus ready meldet.')
-      if (referenceError) throw new Error(`${referenceError} Mit update_draft.references kannst du die Referenz ersetzen.`)
-      return handleSubmit()
+      if (referenceLoading) throw new Error('The source image is still loading. Read get_draft again until referenceLoadStatus is ready.')
+      if (referenceError) throw new Error(`${referenceError} Replace the reference with update_draft.references.`)
+      return submit()
     },
     readReference: id => imageRefs.find(ref => ref.id === id)?.base64,
   })
 
   // ── Editor keyboard handling ──────────────────────────────────────
 
-  const handleEditorKeyDown = useCallback((e: React.KeyboardEvent) => {
+  const handleEditorKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       handleSubmit()
@@ -550,7 +510,7 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
       e.preventDefault()
       document.execCommand('insertLineBreak')
     }
-  }, [handleSubmit, handleMentionKeyDown])
+  }
 
   // ── Drag & drop ───────────────────────────────────────────────────
 
@@ -578,27 +538,23 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
 
   // ── Clear ─────────────────────────────────────────────────────────
 
-  const clearPrompt = useCallback(() => {
+  const clearPrompt = () => {
     referenceLoadVersion.current++
     setReferenceLoading(false)
     setReferenceError(null)
+    setProblem(undefined)
     lastReuseRef.current = null
     clearRefs()
-    setSeed(undefined)
-  }, [clearRefs])
+    // Seed and context files belong to the prompt that is being discarded.
+    setSettings(current => ({ ...current, seed: undefined, videoUrl: '', pdfUrl: '' }))
+  }
 
   // ── Render ────────────────────────────────────────────────────────
 
-  const hasContent = promptText || imageRefs.length > 0 || collectionRefs.length > 0
-  const canSend = !!promptText && !!falApiKey && !referenceLoading && !referenceError && !sizeError
-  const resolvedRatio = aspectRatio === 'custom' ? customRatio : aspectRatio
-
-  // Warn when references exceed the strictest selected model's limit — they are
-  // collaged rather than dropped, but it changes how the model sees them.
-  const totalRefImages =
-    imageRefs.length + collectionRefs.reduce((sum, c) => sum + c.images.length, 0)
-  const refLimit = getCombinedCapabilities(selectedModels).minReferenceLimit
-  const willCollage = totalRefImages > refLimit
+  const hasContent = !!promptText || imageRefs.length > 0 || collectionRefs.length > 0 || !!settings.videoUrl || !!settings.pdfUrl
+  // Beyond the model's limit the references are merged into numbered collages
+  // rather than dropped, which changes how the model sees them.
+  const willCollage = referenceCount > MODEL.maxReferenceImages
   const isEmbeddedMode = !!canvasContext
   const editorPlaceholder = canvasContext
     ? 'Was soll aus deiner Skizze entstehen?'
@@ -608,15 +564,17 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
         ? 'Beschreibe die Marke und dein Logo: „Kaffeerösterei, Bohne als Sonne …“'
         : printMode ? 'Was gestaltest du? Anlass, Zielgruppe und genaue Texte in „Anführungszeichen“ …'
         : 'Was möchtest du erschaffen? Beschreibe Motiv, Licht und Stil …'
-
+  const modeTuneBadge = thumbnailMode
+    ? [thumbnailStyle !== 'auto', followUpActive, !thumbnailCompositing, !!activeMetaPromptId].filter(Boolean).length
+    : logoMode ? [logoStyle !== 'auto'].filter(Boolean).length : 0
+  const notice = problem ?? (contextInvalid ? 'Der angehängte Video- oder PDF-Link ist weder ein Link noch ein Dateipfad.' : undefined)
   return (
     <div className={cn("shrink-0 flex flex-col items-center", isEmbeddedMode ? "px-6 pb-4 pt-3" : "px-6 pb-6 pt-3")}>
-      <div className="w-full max-w-[1100px] relative">
+      <div className="w-full max-w-[860px] relative">
+        <div className="prompt-shell">
+        <Aura energy={busy ? 1 : 0} />
         <div
-          className={cn(
-            'prompt-card studio-composer relative border rounded-xl transition-colors',
-            isDragOver ? 'border-accent-main' : 'border-border-base'
-          )}
+          className={cn('prompt-card studio-composer', isDragOver && 'drop-active')}
           onDragOver={handleDragOver}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
@@ -624,7 +582,7 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
         >
           {/* Drag overlay */}
           {isDragOver && (
-            <div className="absolute inset-0 z-10 rounded-2xl bg-accent-main/8 backdrop-blur-sm flex items-center justify-center pointer-events-none border-2 border-dashed border-accent-main/40">
+            <div className="absolute inset-0 z-10 rounded-[30px] bg-accent-main/15 backdrop-blur-md flex items-center justify-center pointer-events-none">
               <div className="flex flex-col items-center gap-2">
                 <Plus className="w-6 h-6 text-accent-main" />
                 <span className="text-[13px] font-medium text-accent-main">Als Referenz hinzufügen</span>
@@ -632,60 +590,16 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
             </div>
           )}
 
-          {printMode && <PrintControls format={printFormat} style={printStyle} metaPrompt={printMetaPrompt} onFormatChange={changePrintFormat} onStyleChange={changePrintStyle} onMetaPromptChange={changePrintMetaPrompt} imageSize={printOutput?.imageSize} aspectRatio={printOutput?.aspectRatio ?? aspectRatio} error={printSaveError} hasReferences={imageRefs.length > 0 || collectionRefs.length > 0} />}
-
-          {/* What comes out of here, stated once so the format is never a surprise. */}
-          {logoMode && (
-            <div className="flex items-center gap-2 px-4 pt-2.5 -mb-1">
-              <div className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent-main" />
-              <span className="text-[12px] text-text-secondary">
-                {background === 'transparent'
-                  ? 'Transparentes PNG'
-                  : background === 'opaque'
-                    ? 'PNG mit deckendem Hintergrund'
-                    : 'PNG, Hintergrund entscheidet das Modell'}
-              </span>
-              <span className="text-[12px] text-text-muted shrink-0">
-                {background === 'transparent'
-                  ? '· Hintergrund frei wählbar unter Optionen'
-                  : '· Transparenz unter Optionen wählen'}
-              </span>
-            </div>
-          )}
-
-          {/* Which video are we working on? */}
-          {thumbnailMode && (
-            <div className="flex items-center gap-2 px-4 pt-2.5 -mb-1">
-              {activeProject ? (
-                <>
-                  <div
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: activeProject.color }}
-                  />
-                  <span className="text-[12px] text-text-secondary truncate">{activeProject.title}</span>
-                  <span className="text-[12px] text-text-muted shrink-0">
-                    · Videotitel wird als Kontext verwendet
-                  </span>
-                </>
-              ) : (
-                <span className="text-[12px] text-text-muted">
-                  Kein Video gewählt — landet unter „Alle Thumbnails"
-                </span>
-              )}
-            </div>
-          )}
+          <div data-tune-slot />
 
           {/* ContentEditable editor */}
-          <div className="flex items-start gap-3 px-5 pt-5 pb-4">
-            {imageRefs.length === 0 && (
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="no-drag shrink-0 mt-0.5 w-8 h-8 rounded-full flex items-center justify-center border border-border-base text-text-secondary hover:text-text-primary hover:bg-surface-4 hover:border-border-bright transition-all"
-                title="Referenzbilder hinzufügen"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            )}
+          <div className="flex items-start gap-3 px-6 pt-5 pb-3">
+            <AttachMenu
+              onPickImages={() => fileInputRef.current?.click()}
+              onCollections={isEmbeddedMode ? undefined : onCollectionsClick}
+              onCanvas={isEmbeddedMode || thumbnailMode || logoMode ? undefined : onCanvasClick}
+              context={vector ? undefined : { videoUrl: settings.videoUrl, pdfUrl: settings.pdfUrl, onChange: changeSettings }}
+            />
             <div
               ref={editorRef}
               role="textbox"
@@ -697,13 +611,13 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
               onPaste={handleEditorPaste}
               onKeyDown={handleEditorKeyDown}
               data-placeholder={editorPlaceholder}
-              className="prompt-editor flex-1 min-h-[60px] max-h-[160px] overflow-y-auto text-[15px] text-text-primary leading-relaxed outline-none pt-1"
+              className="prompt-editor flex-1 min-h-[52px] max-h-[160px] overflow-y-auto text-[17px] text-text-primary leading-relaxed outline-none pt-1.5"
             />
           </div>
 
-
+          {notice && <p role="alert" className="animate-fade-up mx-5 mb-3 text-[13px] text-danger">{notice}</p>}
           {referenceLoading && <p role="status" className="px-5 pb-3 text-[13px] text-text-muted">Ausgangsbild wird geladen …</p>}
-          {referenceError && <div role="alert" className="mx-5 mb-3 p-3 rounded-lg border border-danger/40 text-[13px] text-text-primary">
+          {referenceError && <div role="alert" className="notice mx-5 mb-3">
             <p>{referenceError}</p>
             <button className="mt-2 text-accent-main underline underline-offset-4" onClick={() => {
               const reuse = lastReuseRef.current
@@ -721,11 +635,19 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
             onAddMore={() => fileInputRef.current?.click()}
           />
 
+          {(activePreset || effective.videoUrl || effective.pdfUrl) && <div className="flex flex-wrap gap-2 px-6 pb-3">
+            {activePreset && <span className="token max-w-[260px]" title={`Stil: „${activePreset.suffix}“ wird an den Prompt angehängt`}>
+              <Palette className="h-3.5 w-3.5 flex-none" /><span className="truncate">{activePreset.name}</span>
+              <button type="button" aria-label={`Stil „${activePreset.name}“ entfernen`} onClick={() => usePresetsStore.getState().setActivePreset(null)}><X className="h-3 w-3" /></button>
+            </span>}
+            {settings.videoUrl && !vector ? <ContextToken source={settings.videoUrl} onRemove={() => changeSettings({ videoUrl: '' })} /> : effective.videoUrl ? <span className="token !pr-3 opacity-80" title="Das Modell sieht sich das Video des Projekts an">Projektvideo</span> : null}
+            {effective.pdfUrl && <ContextToken source={effective.pdfUrl} onRemove={() => changeSettings({ pdfUrl: '' })} />}
+          </div>}
+
           <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFileSelect} />
 
-
           {/* Separator */}
-          <div className="mx-4 h-px bg-border-dim/60" />
+          
 
           {/* @-mention popup */}
           {showMentionPopup && (
@@ -736,112 +658,44 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
             />
           )}
 
-          {/* Controls */}
-          {logoMode ? (
-            <LogoControls
-              selectedModels={selectedModels}
-              onModelsChange={changeModels}
-              style={logoStyle}
-              onStyleChange={setLogoStyle}
-              aspectRatio={resolvedRatio}
-              onAspectRatioChange={(r) => setAspectRatio(r as AspectRatio)}
-              customRatio={customRatio}
-              onCustomRatioChange={setCustomRatio}
-              resolution={resolution}
-              onResolutionChange={setResolution}
-              imageSize={imageSize}
-              onImageSizeChange={setImageSize}
-              onSizeErrorChange={setSizeError}
-              background={background}
-              onBackgroundChange={changeBackground}
-              inputFidelity={inputFidelity}
-              onInputFidelityChange={setInputFidelity}
-              hasReferences={imageRefs.length > 0 || collectionRefs.length > 0}
-              quality={quality}
-              onQualityChange={setQuality}
-              imageCount={imageCount}
-              onImageCountChange={setImageCount}
-              canSend={canSend}
-              hasContent={!!hasContent}
-              onSubmit={handleSubmit}
-              onClear={clearPrompt}
-              onSettingsClick={onSettingsClick}
-              onCollectionsClick={onCollectionsClick}
-              onQueueClick={onQueueClick}
-            />
-          ) : thumbnailMode ? (
-            <ThumbnailControls
-              selectedModels={selectedModels}
-              onModelsChange={changeModels}
-              quality={quality}
-              onQualityChange={setQuality}
-              outputFormat={outputFormat}
-              onOutputFormatChange={changeFormat}
-              outputCompression={outputCompression}
-              onOutputCompressionChange={setOutputCompression}
-              thumbnailCompositing={thumbnailCompositing}
-              onThumbnailCompositingChange={value => { void saveThumbnailCompositing(value).catch(() => undefined) }}
-              saveError={thumbnailSaveError}
-              style={thumbnailStyle}
-              onStyleChange={setThumbnailStyle}
-              imageCount={imageCount}
-              onImageCountChange={setImageCount}
-              canSend={canSend}
-              hasContent={!!hasContent}
-              onSubmit={handleSubmit}
-              onClear={clearPrompt}
-              onSettingsClick={onSettingsClick}
-              onCollectionsClick={onCollectionsClick}
-              onQueueClick={onQueueClick}
-            />
-          ) : (
           <ControlsRow
-            printFormat={printMode ? printFormat : undefined}
-            onPrintFormatChange={printMode ? changePrintFormat : undefined}
-            selectedModels={selectedModels}
-            onModelsChange={changeModels}
-            aspectRatio={(printOutput ? getCombinedCapabilities(selectedModels).aspectRatios.includes(printOutput.aspectRatio as never) ? printOutput.aspectRatio : 'custom' : aspectRatio) as AspectRatio}
-            onAspectRatioChange={value => { setAspectRatio(value); if (printMode) changePrintFormat('custom') }}
-            customRatio={printOutput?.aspectRatio ?? customRatio}
-            onCustomRatioChange={value => { setCustomRatio(value); if (printMode) changePrintFormat('custom') }}
-            imageSize={printOutput ? printOutput.imageSize : imageSize}
-            onImageSizeChange={value => { setImageSize(value); if (printMode) changePrintFormat('custom') }}
-            onSizeErrorChange={setSizeError}
-            outputFormat={outputFormat}
-            onOutputFormatChange={changeFormat}
-            outputCompression={outputCompression}
-            onOutputCompressionChange={setOutputCompression}
-            resolution={resolution}
-            onResolutionChange={setResolution}
-            imageCount={imageCount}
-            onImageCountChange={setImageCount}
-            canSend={canSend}
-            hasContent={!!hasContent}
+            mode={mode}
+            settings={settings}
+            effective={effective}
+            onChange={changeSettings}
+            tuneBadge={modeTuneBadge}
+            tuneGroups={thumbnailMode ? (
+              <ThumbnailControls
+                style={thumbnailStyle}
+                onStyleChange={setThumbnailStyle}
+                followUp={thumbnailFollowUp}
+                onFollowUpChange={value => { void changeThumbnailSetting('thumbnailFollowUp', value) }}
+                followUpCostUsd={followUpCostUsd}
+                vector={vector}
+                compositing={thumbnailCompositing}
+                onCompositingChange={value => { void changeThumbnailSetting('thumbnailCompositing', value) }}
+                saveError={thumbnailSaveError?.message}
+              />
+            ) : logoMode ? (
+              <LogoControls style={logoStyle} onStyleChange={setLogoStyle} />
+            ) : printMode ? (
+              <PrintControls format={printFormat} style={printStyle} metaPrompt={printMetaPrompt} onFormatChange={changePrintFormat} onStyleChange={changePrintStyle} onMetaPromptChange={changePrintMetaPrompt} aspectRatio={effective.aspectRatio} error={printSaveError} />
+            ) : undefined}
+            cost={hydrated && !!falApiKey ? (
+              <CostEstimate costUsd={estimatedCostUsd} thinkingLevel={settings.thinkingLevel} followUp={followUpActive ? { label: 'Ebenen', costUsd: followUpCostUsd } : undefined} />
+            ) : undefined}
+            canSend={ready}
+            hasContent={hasContent}
             onSubmit={handleSubmit}
             onClear={clearPrompt}
-            onSettingsClick={isEmbeddedMode ? undefined : onSettingsClick}
-            onCollectionsClick={isEmbeddedMode ? undefined : onCollectionsClick}
-            quality={quality}
-            onQualityChange={setQuality}
-            background={background}
-            onBackgroundChange={changeBackground}
-            inputFidelity={inputFidelity}
-            onInputFidelityChange={setInputFidelity}
-            hasReferences={imageRefs.length > 0 || collectionRefs.length > 0}
-            seed={seed}
-            onSeedChange={setSeed}
-            onPresetsManage={isEmbeddedMode ? undefined : onPresetsManage}
             onQueueClick={isEmbeddedMode ? undefined : onQueueClick}
-            onCanvasClick={isEmbeddedMode ? undefined : onCanvasClick}
           />
-          )}
+        </div>
         </div>
 
-        {/* Hint - only show when not in embedded mode; fades out with the bar */}
+        {/* Hint - only show when not in embedded mode */}
         {!isEmbeddedMode && (
-          <div
-            className="flex flex-wrap justify-between mt-2.5 px-1"
-          >
+          <div className="flex flex-wrap justify-center mt-2.5 px-1 min-h-[18px]">
             <p className="text-[12px] text-text-muted">
               {hydrated && !falApiKey ? (
                 <button onClick={onSettingsClick} className="text-danger/80 hover:text-danger transition-colors cursor-pointer">
@@ -849,29 +703,10 @@ export function PromptBar({ onSettingsClick, onCollectionsClick, onPresetsManage
                 </button>
               ) : (
                 <>
-                  <kbd className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-surface-2 text-text-muted border border-border-dim text-[12px] mr-0.5">&#x2318;</kbd>
-                  <kbd className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-surface-2 text-text-muted border border-border-dim text-[12px] mx-0.5">&#x23CE;</kbd>
-                  {'  ·  '}
-                  <CostEstimate
-                    models={selectedModels}
-                    aspectRatio={printOutput?.aspectRatio ?? (thumbnailMode ? THUMBNAIL_ASPECT_RATIO : resolvedRatio)}
-                    resolution={printOutput?.resolution ?? (thumbnailMode ? THUMBNAIL_RESOLUTION : resolution)}
-                    imageCount={imageCount}
-                    quality={quality}
-                    imageSize={printOutput ? printOutput.imageSize : thumbnailMode ? THUMBNAIL_GPT_IMAGE_SIZE : imageSize}
-                  />
-                  {(imageRefs.length > 0 || collections.length > 0) && (
-                    <>
-                      {'  \u00B7  '}
-                      <kbd className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-surface-2 text-text-muted border border-border-dim text-[12px] mx-0.5">@</kbd>
-                      {' Referenzen im Text'}
-                    </>
-                  )}
                   {willCollage && (
                     <>
-                      {'  \u00B7  '}
-                      <span className="text-accent-main/80">
-                        {totalRefImages} Referenzen · ab {refLimit} Bildern werden nummerierte Collagen erstellt
+                      <span className="text-text-secondary">
+                        {referenceCount} Referenzen · ab {MODEL.maxReferenceImages + 1} Bildern werden nummerierte Collagen erstellt
                       </span>
                     </>
                   )}

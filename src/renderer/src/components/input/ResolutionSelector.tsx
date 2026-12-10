@@ -1,75 +1,51 @@
-import { ComposerPopover } from './ComposerPopover'
-import { useDismissOnEscape } from './useDismissOnEscape'
 import { useState } from 'react'
 import { Diamond } from 'lucide-react'
-import type { Resolution, FalResolution } from '../../types/api'
+import { ComposerPopover } from './ComposerPopover'
+import { useDismissOnEscape } from './useDismissOnEscape'
+import { LiquidTabs } from '../shared/LiquidTabs'
+import { RESOLUTIONS, type Resolution } from '../../types/api'
+import { TUNE_MOTION } from './TunePanel'
 import { cn } from '../../lib/utils'
+
+const NOTE_8K = '8K: sehr große Dateien (≈ 100 MB als PNG) und mehrere Minuten Wartezeit. Schneller geht es mit 2K und anschließendem Hochskalieren im Editor.'
+
+/** Slides in next to the resolution control while 8K is selected. */
+export function ResolutionNote({ resolution, className }: { resolution: Resolution; className?: string }) {
+  const shown = resolution === '8K'
+  return (
+    <div aria-hidden={!shown} className={cn('grid transition-[grid-template-rows,opacity]', TUNE_MOTION, shown ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
+      <div className="overflow-hidden">
+        <p role="note" className={cn('text-[12px] leading-snug text-text-secondary', className)}>{NOTE_8K}</p>
+      </div>
+    </div>
+  )
+}
+
+const RESOLUTION_HINTS: Record<Resolution, string> = {
+  '1K': 'Schnell, für Entwürfe',
+  '2K': 'Standard',
+  '4K': 'Für Druck und große Flächen',
+  '8K': NOTE_8K,
+}
 
 interface ResolutionSelectorProps {
   value: Resolution
   onChange: (value: Resolution) => void
-  /** Resolutions the currently selected model(s) can produce */
-  available: FalResolution[]
-  /** Shown under the list, e.g. "Nano Banana 2 Lite: Fixed 1K output" */
-  notes?: string[]
 }
 
-export function ResolutionSelector({ value, onChange, available, notes }: ResolutionSelectorProps) {
+export function ResolutionSelector({ value, onChange }: ResolutionSelectorProps) {
   const [open, setOpen] = useState(false)
   useDismissOnEscape(open, () => setOpen(false))
-
-  // Every selected model has a fixed output size — nothing to choose.
-  if (available.length === 0) {
-    return (
-      <div
-        className="no-drag shrink-0 flex items-center gap-1.5 h-9 px-3 rounded-lg bg-surface-3 border border-border-dim text-text-muted text-[12px] font-medium"
-        title={notes?.join('\n') || 'This model has a fixed output size'}
-      >
-        <Diamond className="w-3.5 h-3.5" />
-        <span>1K</span>
-      </div>
-    )
-  }
-
   return (
     <div className="relative shrink-0">
-      <button
-        onClick={() => setOpen(!open)}
-        className="no-drag flex items-center gap-1.5 h-9 px-3 rounded-lg bg-surface-3 hover:bg-surface-4 border border-border-base text-text-secondary hover:text-text-primary transition-all text-[12px] font-medium"
-      >
-        <Diamond className="w-3.5 h-3.5" />
-        <span>{value}</span>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`Auflösung: ${value}`} title="Auflösung" className="chip no-drag">
+        <Diamond className="h-3.5 w-3.5" />
+        <span className="tabular-nums">{value}</span>
       </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[79]" onClick={() => setOpen(false)} />
-          <ComposerPopover className="bg-surface-3 border border-border-base rounded-xl shadow-sm p-1.5 animate-scale-in min-w-[120px]">
-            {available.map((res) => (
-              <button
-                key={res}
-                onClick={() => { onChange(res as Resolution); setOpen(false) }}
-                className={cn(
-                  'w-full text-left px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all',
-                  res === value
-                    ? 'bg-accent-dim text-accent-main'
-                    : 'text-text-secondary hover:bg-surface-4 hover:text-text-primary'
-                )}
-              >
-                {res}
-              </button>
-            ))}
-
-            {notes && notes.length > 0 && (
-              <div className="border-t border-border-dim mt-1.5 pt-1.5 px-2 pb-0.5 space-y-0.5">
-                {notes.map((note) => (
-                  <p key={note} className="text-[12px] text-text-muted leading-snug">{note}</p>
-                ))}
-              </div>
-            )}
-          </ComposerPopover>
-        </>
-      )}
+      <ComposerPopover open={open} onDismiss={() => setOpen(false)} className="popover w-max !rounded-full !p-1.5">
+        <LiquidTabs label="Auflösung" className="!bg-transparent" value={value} onChange={resolution => { onChange(resolution); setOpen(false) }}
+          tabs={RESOLUTIONS.map(resolution => ({ value: resolution, label: resolution, title: RESOLUTION_HINTS[resolution] }))} />
+      </ComposerPopover>
     </div>
   )
 }

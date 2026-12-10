@@ -34,9 +34,7 @@ interface ThumbnailMetaPromptsStore extends PersistedState {
 
 const STORAGE_KEY = 'thumbnail-meta-prompts'
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('ThumbnailMetaPromptsStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('ThumbnailMetaPromptsStore', 'Persist failed', err)), 500)
 
 export const useThumbnailMetaPromptsStore = create<ThumbnailMetaPromptsStore>((set, get) => ({
   prompts: [],

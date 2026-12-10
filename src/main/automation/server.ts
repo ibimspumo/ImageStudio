@@ -82,7 +82,7 @@ export function createAutomationHttpServer(options: AutomationHttpOptions): Http
         const body = await readJson(req)
         const server = new Server({ name: 'imagestudio', version: options.version }, {
           capabilities: { tools: {} },
-          instructions: 'Control the currently open ImageStudio app. Discover tools first. Generation creates paid provider jobs; inspect costs and capabilities before starting. Poll job status for progress. Secrets are never included in general status; read credentials only when specifically needed. App must remain open on this computer.'
+          instructions: 'Control the currently open ImageStudio app. Discover tools first and read get_capabilities. Tools whose description starts with PAID create provider jobs; each has a free preview tool that returns the exact request and a list-price estimate. Paid tools return gallery job IDs immediately; poll get_status or wait_for_jobs. Secrets are never included in general status; read credentials only when specifically needed. App must remain open on this computer.'
         })
         server.setRequestHandler(ListToolsRequestSchema, async () => ListToolsResultSchema.parse(await options.dispatch('tools/list')))
         server.setRequestHandler(CallToolRequestSchema, async ({ params }) => CallToolResultSchema.parse(await options.dispatch('tools/call', params)))

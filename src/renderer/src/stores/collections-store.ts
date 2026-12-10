@@ -21,9 +21,7 @@ interface CollectionsStore {
   removeImageFromCollection: (id: string, imageIndex: number) => void
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('CollectionsStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('CollectionsStore', 'Persist failed', err)), 500)
 
 export const useCollectionsStore = create<CollectionsStore>((set, get) => ({
   collections: [],

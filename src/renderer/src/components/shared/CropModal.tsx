@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { X, Crop, Check } from 'lucide-react'
-import { cn } from '../../lib/utils'
+import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
 import { cropReference } from '../../lib/image-editing'
 
 interface CropRect {
@@ -251,171 +251,41 @@ export function CropModal({ imageSrc, sourceImageId, onCrop, onClose }: CropModa
 
   const hasCrop = crop && crop.w >= MIN_SIZE && crop.h >= MIN_SIZE
 
-  return (
-    <div
-      className="absolute inset-0 z-[70] bg-black/92 backdrop-blur-sm flex flex-col animate-overlay-in"
-      role="dialog" aria-modal="true" aria-label="Ausschnitt als Referenz"
-      style={{ cursor: getCursor() }}
-    >
-      {/* Top bar */}
-      <div className="shrink-0 h-12 flex items-center justify-between px-5 z-10">
-        <div className="flex items-center gap-2">
-          <Crop className="w-4 h-4 text-accent-main" />
-          <span className="text-[13px] font-medium text-text-secondary">Ausschnitt als Referenz</span>
+  const dimmed = 'pointer-events-none absolute bg-black/60'
+
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-5 backdrop-blur-xl animate-overlay-in">
+      <div role="dialog" aria-modal="true" aria-label="Ausschnitt als Referenz" className="surface flex max-h-full flex-col gap-4 rounded-[30px] p-5 animate-fade-up">
+        <div className="flex items-center gap-3 pl-2">
+          <h2 className="mr-auto text-[22px] font-semibold tracking-tight">Ausschnitt wählen</h2>
+          <button type="button" className="round-btn" onClick={onClose} aria-label="Ausschnitt schließen"><X className="h-5 w-5" /></button>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Ausschnitt schließen"
-          className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-white/5 transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
 
-      {/* Image + crop area — this is the coordinate reference */}
-      <div
-        ref={containerRef}
-        className="flex-1 flex items-center justify-center p-8 relative select-none overflow-hidden"
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-      >
-        <img
-          ref={imgRef}
-          src={imageSrc}
-          alt="Ausschnitt auswählen"
-          className="max-w-[85vw] max-h-[70vh] object-contain rounded-lg"
-          draggable={false}
-          onLoad={() => setImgLoaded(true)}
-        />
+        {/* The coordinate reference for the image and everything drawn over it. The dialog enters without scaling, so the first measurement is already true. */}
+        <div ref={containerRef} className="relative flex min-h-0 select-none items-center justify-center" style={{ cursor: getCursor() }} onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp}>
+          <img ref={imgRef} src={imageSrc} alt="Ausschnitt auswählen" className="max-h-[66vh] max-w-[80vw] rounded-[14px] object-contain" draggable={false} onLoad={() => setImgLoaded(true)} />
 
-        {/* Dim overlay — 4 rectangles around the crop, positioned relative to container */}
-        {hasCrop && imgLoaded && (
-          <>
-            {/* Top */}
-            <div
-              className="absolute bg-black/60 pointer-events-none"
-              style={{
-                left: imgRect.x, top: imgRect.y,
-                width: imgRect.w, height: crop!.y,
-              }}
-            />
-            {/* Bottom */}
-            <div
-              className="absolute bg-black/60 pointer-events-none"
-              style={{
-                left: imgRect.x, top: imgRect.y + crop!.y + crop!.h,
-                width: imgRect.w, height: imgRect.h - crop!.y - crop!.h,
-              }}
-            />
-            {/* Left */}
-            <div
-              className="absolute bg-black/60 pointer-events-none"
-              style={{
-                left: imgRect.x, top: imgRect.y + crop!.y,
-                width: crop!.x, height: crop!.h,
-              }}
-            />
-            {/* Right */}
-            <div
-              className="absolute bg-black/60 pointer-events-none"
-              style={{
-                left: imgRect.x + crop!.x + crop!.w, top: imgRect.y + crop!.y,
-                width: imgRect.w - crop!.x - crop!.w, height: crop!.h,
-              }}
-            />
-
-            {/* Crop border + glow */}
-            <div
-              className="absolute border-2 border-accent-main pointer-events-none"
-              style={{
-                left: imgRect.x + crop!.x,
-                top: imgRect.y + crop!.y,
-                width: crop!.w,
-                height: crop!.h,
-
-              }}
-            >
-              {/* Rule of thirds */}
-              <div className="absolute inset-0 pointer-events-none">
-                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/[0.06]" />
-                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/[0.06]" />
-                <div className="absolute top-1/3 left-0 right-0 h-px bg-white/[0.06]" />
-                <div className="absolute top-2/3 left-0 right-0 h-px bg-white/[0.06]" />
-              </div>
-            </div>
-
-            {/* Resize handles */}
+          {hasCrop && imgLoaded && <>
+            <div className={dimmed} style={{ left: imgRect.x, top: imgRect.y, width: imgRect.w, height: crop!.y }} />
+            <div className={dimmed} style={{ left: imgRect.x, top: imgRect.y + crop!.y + crop!.h, width: imgRect.w, height: imgRect.h - crop!.y - crop!.h }} />
+            <div className={dimmed} style={{ left: imgRect.x, top: imgRect.y + crop!.y, width: crop!.x, height: crop!.h }} />
+            <div className={dimmed} style={{ left: imgRect.x + crop!.x + crop!.w, top: imgRect.y + crop!.y, width: imgRect.w - crop!.x - crop!.w, height: crop!.h }} />
+            <div className="pointer-events-none absolute shadow-[0_0_0_1.5px_var(--color-text-primary)]" style={{ left: imgRect.x + crop!.x, top: imgRect.y + crop!.y, width: crop!.w, height: crop!.h }} />
             {[
-              { mode: 'nw', x: 0, y: 0, cursor: 'nw-resize' },
-              { mode: 'n', x: crop!.w / 2, y: 0, cursor: 'n-resize' },
-              { mode: 'ne', x: crop!.w, y: 0, cursor: 'ne-resize' },
-              { mode: 'e', x: crop!.w, y: crop!.h / 2, cursor: 'e-resize' },
-              { mode: 'se', x: crop!.w, y: crop!.h, cursor: 'se-resize' },
-              { mode: 's', x: crop!.w / 2, y: crop!.h, cursor: 's-resize' },
-              { mode: 'sw', x: 0, y: crop!.h, cursor: 'sw-resize' },
-              { mode: 'w', x: 0, y: crop!.h / 2, cursor: 'w-resize' },
-            ].map((h) => (
-              <div
-                key={h.mode}
-                className="absolute w-2.5 h-2.5 bg-accent-main rounded-sm border border-accent-bright"
-                style={{
-                  left: imgRect.x + crop!.x + h.x - 5,
-                  top: imgRect.y + crop!.y + h.y - 5,
-                  cursor: h.cursor,
-                }}
-              />
-            ))}
-          </>
-        )}
-
-        {/* Hint */}
-        {!hasCrop && imgLoaded && (
-          <div className="absolute bottom-12 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-white/8 border border-white/10 backdrop-blur-md pointer-events-none animate-fade-up">
-            <span className="text-[12px] text-white/70">Ziehen, um einen Ausschnitt auszuwählen</span>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom bar */}
-      <div className="shrink-0 h-14 flex items-center justify-between px-6 border-t border-border-dim bg-surface-1/80 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          {cropPixels && hasCrop ? (
-            <>
-              <span className="text-[12px] font-medium text-text-secondary tabular-nums">
-                {cropPixels.w} × {cropPixels.h} px
-              </span>
-              <span className="text-[11px] text-text-muted">
-                {((cropPixels.w * cropPixels.h) / 1_000_000).toFixed(1)} MP
-              </span>
-            </>
-          ) : (
-            <span className="text-[12px] text-text-muted">Noch kein Ausschnitt</span>
-          )}
+              { mode: 'nw', x: 0, y: 0 }, { mode: 'n', x: crop!.w / 2, y: 0 }, { mode: 'ne', x: crop!.w, y: 0 }, { mode: 'e', x: crop!.w, y: crop!.h / 2 },
+              { mode: 'se', x: crop!.w, y: crop!.h }, { mode: 's', x: crop!.w / 2, y: crop!.h }, { mode: 'sw', x: 0, y: crop!.h }, { mode: 'w', x: 0, y: crop!.h / 2 },
+            ].map(handle => <div key={handle.mode} className="absolute h-3 w-3 rounded-full bg-text-primary shadow-[0_2px_8px_rgb(0_0_0/60%)]"
+              style={{ left: imgRect.x + crop!.x + handle.x - 6, top: imgRect.y + crop!.y + handle.y - 6, cursor: `${handle.mode}-resize` }} />)}
+          </>}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-surface-3 transition-colors"
-          >
-            Abbrechen
-          </button>
-          <button
-            onClick={handleConfirm}
-            disabled={!hasCrop}
-            className={cn(
-              'flex items-center gap-2 px-4 py-1.5 rounded-lg text-[12px] font-medium transition-all',
-              hasCrop
-                ? 'bg-accent-main text-surface-0 hover:bg-accent-bright'
-                : 'bg-surface-3 text-text-muted cursor-not-allowed'
-            )}
-          >
-            <Check className="w-3.5 h-3.5" />
-            Als Referenz verwenden
-          </button>
+        <div className="flex flex-wrap items-center gap-2 pl-2">
+          <p className="cost-note mr-auto">{cropPixels && hasCrop ? `${cropPixels.w} × ${cropPixels.h} px` : 'Ziehe einen Rahmen über das Bild.'}</p>
+          <button type="button" className="btn-quiet" onClick={onClose}>Abbrechen</button>
+          <button type="button" className="send-btn !px-5" onClick={handleConfirm} disabled={!hasCrop}>Als Referenz verwenden</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

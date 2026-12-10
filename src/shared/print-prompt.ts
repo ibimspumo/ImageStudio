@@ -1,27 +1,27 @@
-/** Canonical print composition, shared by the live UI and MCP. Outputs are raster artwork, not a prepress document. */
-import { getModel, normalizeGptImageSize, normalizeModelId, DEFAULT_MODEL } from './image-models'
+/** Canonical print composition, shared by the live UI and MCP. Outputs are artwork, not a prepress document. */
+import { resolveAspectRatio, resolveResolution, type FalAspectRatio, type FalResolution } from './image-models'
 
 export type PrintFormat = 'a4-portrait' | 'a4-landscape' | 'a5-portrait' | 'a5-landscape' | 'a3-portrait' | 'a3-landscape' | 'business-card' | 'business-card-portrait' | 'square' | 'dl-portrait' | 'dl-landscape' | 'dl-105-landscape' | 'dl-105-portrait' | 'square-105' | 'custom'
 export type PrintStyle = 'auto' | 'swiss' | 'editorial' | 'bold' | 'elegant'
 export const DEFAULT_PRINT_FORMAT: PrintFormat = 'a4-portrait'
 export const DEFAULT_PRINT_STYLE: PrintStyle = 'auto'
-export interface PrintFormatOption { id: PrintFormat; name: string; hint: string; widthMm?: number; heightMm?: number; aspectRatio?: string; imageSize?: { width: number; height: number }; legacy?: boolean }
+export interface PrintFormatOption { id: PrintFormat; name: string; hint: string; widthMm?: number; heightMm?: number; aspectRatio?: string; legacy?: boolean }
 export const PRINT_FORMATS: PrintFormatOption[] = [
-  { id: 'a4-portrait', name: 'DIN A Hochformat', hint: 'A-Reihe · Referenz A4 210 × 297 mm', widthMm: 210, heightMm: 297, aspectRatio: '210:297', imageSize: { width: 2240, height: 3168 } },
-  { id: 'a4-landscape', name: 'DIN A Querformat', hint: 'A-Reihe · Referenz A4 297 × 210 mm', widthMm: 297, heightMm: 210, aspectRatio: '297:210', imageSize: { width: 3168, height: 2240 } },
-  { id: 'a5-portrait', legacy: true, name: 'A5 Hochformat', hint: 'Flyer · 148 × 210 mm', widthMm: 148, heightMm: 210, aspectRatio: '148:210', imageSize: { width: 1744, height: 2480 } },
-  { id: 'a5-landscape', legacy: true, name: 'A5 Querformat', hint: '210 × 148 mm', widthMm: 210, heightMm: 148, aspectRatio: '210:148', imageSize: { width: 2480, height: 1744 } },
-  { id: 'a3-portrait', legacy: true, name: 'A3 Plakat', hint: '297 × 420 mm · Rasterentwurf', widthMm: 297, heightMm: 420, aspectRatio: '297:420', imageSize: { width: 2416, height: 3424 } },
-  { id: 'a3-landscape', legacy: true, name: 'A3 Plakat quer', hint: '420 × 297 mm · Rasterentwurf', widthMm: 420, heightMm: 297, aspectRatio: '420:297', imageSize: { width: 3424, height: 2416 } },
-  { id: 'business-card', name: 'Visitenkarte quer', hint: '85 × 55 mm · eine Seite', widthMm: 85, heightMm: 55, aspectRatio: '85:55', imageSize: { width: 1536, height: 992 } },
-  { id: 'business-card-portrait', name: 'Visitenkarte hoch', hint: '55 × 85 mm · eine Seite', widthMm: 55, heightMm: 85, aspectRatio: '55:85', imageSize: { width: 992, height: 1536 } },
-  { id: 'square', legacy: true, name: 'Quadratischer Flyer', hint: '148 × 148 mm', widthMm: 148, heightMm: 148, aspectRatio: '1:1', imageSize: { width: 2048, height: 2048 } },
-  { id: 'dl-portrait', name: 'DIN lang hoch', hint: 'Flyer · 99 × 210 mm', widthMm: 99, heightMm: 210, aspectRatio: '99:210', imageSize: { width: 1488, height: 3152 } },
-  { id: 'dl-landscape', name: 'DIN lang quer', hint: 'Flyer · 210 × 99 mm', widthMm: 210, heightMm: 99, aspectRatio: '210:99', imageSize: { width: 3152, height: 1488 } },
-  { id: 'dl-105-landscape', name: 'DIN lang 105 quer', hint: 'Flyer / Karte · 210 × 105 mm', widthMm: 210, heightMm: 105, aspectRatio: '210:105', imageSize: { width: 3168, height: 1584 } },
-  { id: 'dl-105-portrait', name: 'DIN lang 105 hoch', hint: 'Flyer / Karte · 105 × 210 mm', widthMm: 105, heightMm: 210, aspectRatio: '105:210', imageSize: { width: 1584, height: 3168 } },
-  { id: 'square-105', name: 'Quadrat', hint: 'Karte / Flyer · 105 × 105 mm', widthMm: 105, heightMm: 105, aspectRatio: '1:1', imageSize: { width: 2048, height: 2048 } },
-  { id: 'custom', name: 'Freies Format', hint: 'Seitenverhältnis und Pixel selbst wählen' },
+  { id: 'a4-portrait', name: 'DIN A Hochformat', hint: 'A-Reihe · Referenz A4 210 × 297 mm', widthMm: 210, heightMm: 297, aspectRatio: '210:297' },
+  { id: 'a4-landscape', name: 'DIN A Querformat', hint: 'A-Reihe · Referenz A4 297 × 210 mm', widthMm: 297, heightMm: 210, aspectRatio: '297:210' },
+  { id: 'a5-portrait', legacy: true, name: 'A5 Hochformat', hint: 'Flyer · 148 × 210 mm', widthMm: 148, heightMm: 210, aspectRatio: '148:210' },
+  { id: 'a5-landscape', legacy: true, name: 'A5 Querformat', hint: '210 × 148 mm', widthMm: 210, heightMm: 148, aspectRatio: '210:148' },
+  { id: 'a3-portrait', legacy: true, name: 'A3 Plakat', hint: '297 × 420 mm · Rasterentwurf', widthMm: 297, heightMm: 420, aspectRatio: '297:420' },
+  { id: 'a3-landscape', legacy: true, name: 'A3 Plakat quer', hint: '420 × 297 mm · Rasterentwurf', widthMm: 420, heightMm: 297, aspectRatio: '420:297' },
+  { id: 'business-card', name: 'Visitenkarte quer', hint: '85 × 55 mm · eine Seite', widthMm: 85, heightMm: 55, aspectRatio: '85:55' },
+  { id: 'business-card-portrait', name: 'Visitenkarte hoch', hint: '55 × 85 mm · eine Seite', widthMm: 55, heightMm: 85, aspectRatio: '55:85' },
+  { id: 'square', legacy: true, name: 'Quadratischer Flyer', hint: '148 × 148 mm', widthMm: 148, heightMm: 148, aspectRatio: '1:1' },
+  { id: 'dl-portrait', name: 'DIN lang hoch', hint: 'Flyer · 99 × 210 mm', widthMm: 99, heightMm: 210, aspectRatio: '99:210' },
+  { id: 'dl-landscape', name: 'DIN lang quer', hint: 'Flyer · 210 × 99 mm', widthMm: 210, heightMm: 99, aspectRatio: '210:99' },
+  { id: 'dl-105-landscape', name: 'DIN lang 105 quer', hint: 'Flyer / Karte · 210 × 105 mm', widthMm: 210, heightMm: 105, aspectRatio: '210:105' },
+  { id: 'dl-105-portrait', name: 'DIN lang 105 hoch', hint: 'Flyer / Karte · 105 × 210 mm', widthMm: 105, heightMm: 210, aspectRatio: '105:210' },
+  { id: 'square-105', name: 'Quadrat', hint: 'Karte / Flyer · 105 × 105 mm', widthMm: 105, heightMm: 105, aspectRatio: '1:1' },
+  { id: 'custom', name: 'Freies Format', hint: 'Seitenverhältnis selbst wählen' },
 ]
 /** The compact catalog omits redundant old physical sizes, but preserves saved
  * selections and historical output metadata without silently changing trim size. */
@@ -35,24 +35,18 @@ export const PRINT_STYLES: { id: PrintStyle; name: string; hint: string }[] = [
   { id: 'bold', name: 'Plakativ', hint: 'Große Schrift, klare Kontraste und selbstbewusste Farben' },
   { id: 'elegant', name: 'Elegant', hint: 'Feine typografische Hierarchie und großzügige Abstände' },
 ]
-export const PRINT_OUTPUT_NOTICE = 'Rastergrafik, keine editierbare Satzdatei. Millimeter beschreiben das Zielformat; effektive Auflösung hängt von den tatsächlichen Pixeln ab. Kein automatisches CMYK, Beschnitt, PDF/X oder garantierte Druckfreigabe. Schrift und Druckvorgaben vor Produktion prüfen. Modelle ohne freie Pixelmaße nutzen ihr nächstes unterstütztes Seitenverhältnis.'
+export const PRINT_OUTPUT_NOTICE = 'Millimeter beschreiben das Zielformat. Nano Banana 3 erzeugt das nächstliegende seiner festen Seitenverhältnisse, das Motiv muss also auf das Endformat beschnitten werden; die effektive Auflösung ergibt sich aus den tatsächlichen Pixeln. Als Vektorgrafik bleibt der Text editierbar. Kein automatisches CMYK, kein Beschnitt, kein PDF/X und keine Druckfreigabe – Schrift und Druckvorgaben vor der Produktion prüfen.'
 
 export function getPrintFormat(format: string): PrintFormatOption {
   const result = PRINT_FORMATS.find(item => item.id === format)
   if (!result) throw new Error(`Unknown print format "${format}". Choose: ${PRINT_FORMATS.map(item => item.id).join(', ')}.`)
   return result
 }
-export function preparePrintFormat(format: PrintFormat, modelIds: string[], custom: { aspectRatio?: string; resolution?: string; imageSize?: { width: number; height: number } } = {}): { aspectRatio: string; resolution: string; imageSize?: { width: number; height: number } } {
+
+/** The request size for a print format: the model's nearest ratio to the trim proportions. */
+export function preparePrintFormat(format: PrintFormat, custom: { aspectRatio?: string; resolution?: string } = {}): { aspectRatio: FalAspectRatio; resolution: FalResolution } {
   const preset = getPrintFormat(format)
-  const models = (modelIds.length ? modelIds : [DEFAULT_MODEL]).map(id => getModel(normalizeModelId(id)))
-  if (format === 'custom') {
-    if (custom.imageSize && models.some(model => model.imageSizeMode !== 'pixels')) throw new Error('Custom print pixel sizes require pixel-capable models only. Choose a format preset or use GPT Image 2.5.')
-    const imageSize = custom.imageSize ? normalizeGptImageSize(custom.imageSize) : undefined
-    return { aspectRatio: imageSize ? `${imageSize.width}:${imageSize.height}` : custom.aspectRatio ?? '1:1', resolution: custom.resolution ?? '2K', ...(imageSize ? { imageSize } : {}) }
-  }
-  // Mixed-model batches keep the preset pixels for capable models and let each
-  // ratio-based provider resolve the physical ratio through the canonical registry.
-  return { aspectRatio: preset.aspectRatio!, resolution: custom.resolution ?? '2K', ...(models.some(model => model.imageSizeMode === 'pixels') ? { imageSize: normalizeGptImageSize(preset.imageSize!) } : {}) }
+  return { aspectRatio: resolveAspectRatio(format === 'custom' ? custom.aspectRatio ?? '1:1' : preset.aspectRatio!), resolution: resolveResolution(custom.resolution ?? '4K') }
 }
 
 const BASE_RULES = `Create a single finished flat graphic-design layout for print, deliberately typeset and art-directed as in a professional layout application.
@@ -68,11 +62,15 @@ const STYLE_RULES: Record<Exclude<PrintStyle, 'auto'>, string> = {
   bold: 'Use a bold typographic poster concept: oversized readable headline, striking flat color contrasts and one memorable geometric or visual gesture. Energy comes from scale and spacing, not clutter.',
   elegant: 'Use refined typography, generous breathing room and a restrained sophisticated palette. Contrast a distinctive headline with very legible small details. Avoid generic gold gradients and ornamental luxury clichés.',
 }
-export function buildPrintSystemPrompt(options: { format: PrintFormat; style: PrintStyle; hasReferences: boolean; customMetaPrompt?: string }): string {
+const VECTOR_RULES = 'EDITABLE VECTOR FILE: The result is a layered SVG. Every copy block from the brief is its own live, editable text layer in a standard web-available typeface, never outlined paths and never part of a picture. Colour fields and geometric forms are separate vector shapes; a photograph, if the design has one, sits on its own image layer. Name the layers by their role (headline, details, image, background).'
+const EXACT_COPY_RULES = 'EXACT COPY AND COLOUR: Words the brief puts in quotation marks are set character for character, each in the role the brief gives it. A typeface named in the brief is used as named, and a colour given as a HEX value is matched exactly.'
+export function buildPrintSystemPrompt(options: { format: PrintFormat; style: PrintStyle; hasReferences: boolean; customMetaPrompt?: string; vector?: boolean }): string {
   const format = getPrintFormat(options.format)
   if (!PRINT_STYLES.some(style => style.id === options.style)) throw new Error(`Unknown print style "${options.style}".`)
   const blocks = [BASE_RULES, `FORMAT: ${format.name}${format.widthMm ? `, target trim proportions ${format.widthMm} × ${format.heightMm} mm` : ', follow the requested aspect ratio'}. This describes the intended design surface, not a physical object in a photograph.`]
   if (options.style !== 'auto') blocks.push(STYLE_RULES[options.style])
+  blocks.push(EXACT_COPY_RULES)
+  if (options.vector) blocks.push(VECTOR_RULES)
   if (options.hasReferences) blocks.push('REFERENCES: Follow attached brand assets and the exact inline reference markers in the user brief. Preserve supplied logo identity and recognizable people/products when requested. Design around references as distinct layout elements; do not flatten them into a collage. Reference layout inspiration informs hierarchy and composition, not copied third-party names or claims.')
   if (options.customMetaPrompt?.trim()) blocks.push(`CUSTOM ART DIRECTION\nThese user-defined rules override aesthetic defaults above.\n${options.customMetaPrompt.trim()}`)
   return blocks.join('\n\n')

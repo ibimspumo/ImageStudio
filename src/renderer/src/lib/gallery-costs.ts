@@ -1,6 +1,10 @@
 import type { GalleryImage } from '../stores/gallery-store'
 
-/** Local retained-media accounting, shared by UI and MCP. This is not the provider account ledger. */
+/**
+ * Local retained-media accounting, shared by UI and MCP. This is not the
+ * provider account ledger. Only `provider-reported` amounts are billed; list
+ * prices from token usage and estimates both count as unconfirmed.
+ */
 export function getGalleryCosts(images: readonly GalleryImage[], now = Date.now()) {
   const dayStart = new Date(now)
   dayStart.setHours(0, 0, 0, 0)

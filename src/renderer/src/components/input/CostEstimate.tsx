@@ -1,58 +1,35 @@
-import { useMemo } from 'react'
-import { estimateImageCost, formatCost, getModel } from '../../types/api'
+import { AVAILABLE_MODELS, formatCost } from '../../types/api'
+import type { ThinkingLevel } from '../../types/api'
+import { THINKING_LABELS } from './OutputControls'
 
-interface CostEstimateProps {
-  /** Every model the request will hit — each one is billed separately. */
-  models: string[]
-  aspectRatio: string
-  resolution: string
-  imageCount: number
-  quality?: string
-  imageSize?: { width: number; height: number }
+const number = (value: number): string => value.toLocaleString('de-DE')
+
+/** The assumptions behind the estimate, read from the same table that computes it. */
+function assumptions(thinkingLevel: ThinkingLevel): string {
+  const { pricing } = AVAILABLE_MODELS[0]
+  const tiers = Object.keys(pricing.imageTokens) as (keyof typeof pricing.imageTokens)[]
+  return [
+    `Schätzung nach fal.ai-Listenpreisen je 1 Mio. Tokens: $${pricing.inputPerMillion} Eingabe, $${pricing.outputTextPerMillion} Text und Denken, $${pricing.outputImagePerMillion} Bildausgabe.`,
+    `Ein Bild entspricht ${tiers.map(tier => number(pricing.imageTokens[tier])).join(' / ')} Ausgabe-Tokens bei ${tiers.join(' / ')}.`,
+    `Angenommen: ${number(pricing.thinkingTokens[thinkingLevel])} Denk-Tokens (${THINKING_LABELS[thinkingLevel]}), ${number(pricing.inputImageTokens)} Tokens je Referenzbild, ${number(pricing.svgTextTokens)} Text-Tokens für eine Vektorgrafik.`,
+    'Der Listenpreis laut Token-Verbrauch steht nach der Generierung am Bild; abgerechnete Kosten liefert der Abgleich in Aktivität.',
+  ].join('\n')
 }
 
-/**
- * What the pending request will cost, per fal.ai's published list prices.
- *
- * fal returns no billing data with a generation, so this is arithmetic, not a
- * reading — hence the `≈`. The per-model breakdown sits in the tooltip so the
- * number can be checked against the model pages.
- */
-export function CostEstimate({
-  models,
-  aspectRatio,
-  resolution,
-  imageCount,
-  quality,
-  imageSize,
-}: CostEstimateProps) {
-  const { total, breakdown } = useMemo(() => {
-    const rows = models.map((id) => ({
-      name: getModel(id).name,
-      note: getModel(id).pricing.note,
-      cost: estimateImageCost(id, {
-        aspectRatio,
-        resolution,
-        quality,
-        imageSize,
-        count: imageCount,
-      }),
-    }))
-    return { total: rows.reduce((sum, r) => sum + r.cost, 0), breakdown: rows }
-  }, [models, aspectRatio, resolution, imageCount, quality, imageSize])
+interface CostEstimateProps {
+  /** List-price estimate in USD for the request as it would be sent. */
+  costUsd: number
+  thinkingLevel: ThinkingLevel
+  /** A second, separately billed step that follows every finished image. */
+  followUp?: { label: string; costUsd: number }
+}
 
-  if (total <= 0) return null
-
-  const title = [
-    ...breakdown.map((r) => `${r.name}: ${formatCost(r.cost)} — ${r.note}`),
-    'Schätzung nach fal.ai Listenpreisen. Bestätigte Kosten sind nach der Generierung über den Abgleich in Aktivität verfügbar.',
-  ].join('\n')
-
+/** What the pending request is expected to cost. Always an estimate, never a charge. */
+export function CostEstimate({ costUsd, thinkingLevel, followUp }: CostEstimateProps) {
   return (
-    <span className="inline-flex items-center gap-0.5 text-text-muted" title={title}>
-      Schätzung: {formatCost(total)} USD
-      {models.length > 1 && <span> · {models.length} Modelle</span>}
-
+    <span className="cost-note shrink-0 cursor-default" title={assumptions(thinkingLevel)} aria-label={`Kostenschätzung: ca. ${formatCost(costUsd)} USD${followUp ? `, zusätzlich ca. ${formatCost(followUp.costUsd)} USD für ${followUp.label}` : ''}`}>
+      ca. {formatCost(costUsd)}
+      {followUp && <span className="animate-fade-up inline-block text-text-secondary">&nbsp;+ ca. {formatCost(followUp.costUsd)} {followUp.label}</span>}
     </span>
   )
 }

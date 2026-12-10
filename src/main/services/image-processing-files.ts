@@ -33,39 +33,65 @@ export async function inspectProcessingFile(filePath: string): Promise<Processin
   inspectionCache.set(filePath, { signature, value })
   return value
 }
-/** Stream provider bytes to disk unchanged. A small display preview never becomes the processing source. */
-export async function persistProcessingResult(url: string, filename: string): Promise<ProcessingFileInfo & { filePath: string; previewPath?: string }> {
-  if (basename(filename) !== filename || !/\.(png|jpg)$/.test(filename)) throw new Error('A plain PNG or JPEG output filename is required.')
+const OUTPUT_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
+
+async function download(url: string, destination: string): Promise<void> {
+  const response = await fetch(url)
+  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
+  await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), createWriteStream(destination, { flags: 'wx' }))
+}
+
+/**
+ * Stream a provider image to disk unchanged and name it after what it really
+ * is. Large results get a separate display preview; the original stays the
+ * file every later step works on.
+ */
+export async function persistJobOutput(url: string, name: string): Promise<ProcessingFileInfo & { filePath: string; previewPath?: string }> {
+  if (basename(name) !== name || !/^[\w-]+$/.test(name)) throw new Error('A plain output name without extension is required.')
   const { getImagesDir } = await import('./image-store')
   const directory = getImagesDir()
   await mkdir(directory, { recursive: true })
-  const filePath = join(directory, filename)
-  const temporaryPath = `${filePath}.${randomUUID()}.download`
+  const temporaryPath = join(directory, `${name}.${randomUUID()}.download`)
   try {
-    const response = await fetch(url)
-    if (!response.ok || !response.body) throw new Error(`Failed to download processed image: HTTP ${response.status}.`)
-    await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), createWriteStream(temporaryPath, { flags: 'wx' }))
+    await download(url, temporaryPath)
     const info = await inspectProcessingFile(temporaryPath)
-    const expectedMime = filename.endsWith('.png') ? 'image/png' : 'image/jpeg'
-    if (info.mimeType !== expectedMime) throw new Error(`The processing provider returned ${info.mimeType}, expected ${expectedMime}.`)
+    const filePath = join(directory, `${name}.${OUTPUT_EXTENSIONS[info.mimeType]}`)
     await rename(temporaryPath, filePath)
     let previewPath: string | undefined
     if (info.width * info.height > 16_000_000 || Math.max(info.width, info.height) > 4096) {
       const previewDirectory = join(directory, 'previews')
       await mkdir(previewDirectory, { recursive: true })
-      const preview = join(previewDirectory, `${filename}.png`)
+      const preview = join(previewDirectory, `${name}.png`)
       try {
         await sharp(filePath, { limitInputPixels: false }).resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).png().toFile(preview)
         previewPath = preview
       } catch (error) {
         await rm(preview, { force: true })
-        console.warn('[ImageProcessing] Preview unavailable; original retained:', filePath, error instanceof Error ? error.message : String(error))
+        console.warn('[ImageFiles] Preview unavailable; original retained:', filePath, error instanceof Error ? error.message : String(error))
       }
     }
     return { ...info, filePath, ...(previewPath ? { previewPath } : {}) }
   } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(cleanupError => console.warn('[ImageProcessing] Download cleanup failed:', cleanupError))
-    throw new Error(`Could not save processed image. The provider result remains available at ${url}. ${error instanceof Error ? error.message : String(error)}`)
+    await rm(temporaryPath, { force: true }).catch(cleanupError => console.warn('[ImageFiles] Download cleanup failed:', cleanupError))
+    throw new Error(`Could not save the result. It remains available at ${url}. ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** The editable vector file of a layered SVG result, stored next to its preview. */
+export async function persistSvgOutput(url: string, name: string): Promise<string> {
+  if (basename(name) !== name || !/^[\w-]+$/.test(name)) throw new Error('A plain output name without extension is required.')
+  const { getImagesDir } = await import('./image-store')
+  const directory = getImagesDir()
+  await mkdir(directory, { recursive: true })
+  const filePath = join(directory, `${name}.svg`)
+  const temporaryPath = `${filePath}.${randomUUID()}.download`
+  try {
+    await download(url, temporaryPath)
+    await rename(temporaryPath, filePath)
+    return filePath
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(cleanupError => console.warn('[ImageFiles] Download cleanup failed:', cleanupError))
+    throw new Error(`Could not save the SVG. It remains available at ${url}. ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 

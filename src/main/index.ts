@@ -6,6 +6,7 @@ import { checkForUpdatesOnStartup, recoverUpdateResult } from './services/update
 import { initializeAutomation, type AutomationService } from './automation'
 import { pathToFileURL } from 'node:url'
 import { appendFile } from 'node:fs/promises'
+import { saveBeforeClose } from './services/save-before-close'
 
 declare const __APP_VERSION__: string
 let automation: AutomationService
@@ -20,10 +21,10 @@ function createWindow(): void {
     minHeight: 700,
     ...(isMac
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } }
-      : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#111213', symbolColor: '#c1c4c4', height: 44 } }
+      : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#151516', symbolColor: '#c8c6c0', height: 44 } }
     ),
     icon: join(__dirname, '../../resources/icon.png'),
-    backgroundColor: '#111213',
+    backgroundColor: '#151516',
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -55,6 +56,8 @@ function createWindow(): void {
       if (response === 0 && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
     }).catch(error => console.error('[Renderer] Could not show recovery dialog', error))
   })
+
+  saveBeforeClose(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()

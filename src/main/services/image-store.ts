@@ -29,10 +29,10 @@ export async function ensureDirectories(): Promise<void> {
 
 export async function saveImage(base64DataUrl: string, filename: string): Promise<string> {
   await ensureDirectories()
-  const match = base64DataUrl.match(/^data:image\/(\w+);base64,(.+)$/)
+  const match = base64DataUrl.match(/^data:image\/[\w.+-]+;base64,(.+)$/)
   if (!match) throw new Error('Invalid base64 data URL')
 
-  const buffer = Buffer.from(match[2], 'base64')
+  const buffer = Buffer.from(match[1], 'base64')
   const filePath = join(getImagesPath(), filename)
   await writeFile(filePath, buffer)
   return filePath
@@ -41,20 +41,6 @@ export async function saveImage(base64DataUrl: string, filename: string): Promis
 export async function saveImageBuffer(buffer: Buffer, filename: string): Promise<string> {
   await ensureDirectories()
   const filePath = join(getImagesPath(), filename)
-  await writeFile(filePath, buffer)
-  return filePath
-}
-
-function getVideosPath(): string {
-  return join(getBasePath(), 'videos')
-}
-
-export async function saveVideoFile(buffer: Buffer, filename: string): Promise<string> {
-  const videosDir = getVideosPath()
-  if (!existsSync(videosDir)) {
-    await mkdir(videosDir, { recursive: true })
-  }
-  const filePath = join(videosDir, filename)
   await writeFile(filePath, buffer)
   return filePath
 }

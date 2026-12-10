@@ -30,7 +30,7 @@ export function validate(schema: Schema, value: unknown, path = 'arguments'): vo
       const fields = value as Record<string, unknown>
       for (const key of schema.required ?? []) if (fields[key] === undefined) throw new Error(`${path}.${key}: required`)
       for (const [key, val] of Object.entries(fields)) {
-        if (!Object.hasOwn(schema.properties ?? {}, key)) throw new Error(`${path}.${key}: unknown field`)
+        if (!Object.hasOwn(schema.properties ?? {}, key)) throw new Error(`${path}.${key}: unknown field. Valid fields: ${Object.keys(schema.properties ?? {}).join(', ') || 'none'}.`)
         validate(schema.properties![key], val, `${path}.${key}`)
       }
       break

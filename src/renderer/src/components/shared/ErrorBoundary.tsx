@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { AlertCircle, RotateCcw } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
 import { logger } from '../../lib/logger'
 
 interface Props {
@@ -39,23 +39,10 @@ export class ErrorBoundary extends Component<Props, State> {
       if (this.props.fallback) return this.props.fallback
 
       return (
-        <div className="flex flex-col items-center justify-center h-full gap-4 p-8 text-center">
-          <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-danger/10 border border-danger/20">
-            <AlertCircle className="w-6 h-6 text-danger" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-[15px] font-semibold text-text-primary">Das hat leider nicht funktioniert</h2>
-            <p className="text-[13px] text-text-muted max-w-md">
-              {this.state.error?.message || 'Ein unerwarteter Fehler ist aufgetreten.'}
-            </p>
-          </div>
-          <button
-            onClick={this.handleReset}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-surface-3 hover:bg-surface-4 border border-border-base text-[13px] font-medium text-text-secondary transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Erneut versuchen
-          </button>
+        <div role="alert" className="hero">
+          <h2 className="!text-[44px]">Das hat nicht geklappt.</h2>
+          <p>{this.state.error?.message || 'Ein unerwarteter Fehler ist aufgetreten.'}</p>
+          <button type="button" onClick={this.handleReset} className="btn-quiet mt-7"><RotateCcw className="h-4 w-4" />Erneut versuchen</button>
         </div>
       )
     }

@@ -1,6 +1,5 @@
 import { ipcMain, dialog, nativeImage } from 'electron'
 import { writeFile } from 'fs/promises'
-import { join, extname } from 'path'
 import { IPC_CHANNELS } from '../lib/constants'
 import {
   saveImage,
@@ -84,29 +83,6 @@ export function registerFileOperationHandlers(): void {
         }
 
         await writeFile(result.filePath, buffer)
-        return { success: true, filePath: result.filePath }
-      } catch (error) {
-        return { success: false, error: error instanceof Error ? error.message : 'Export failed' }
-      }
-    }
-  )
-
-  // Video export: copy file directly (no Canvas conversion)
-  ipcMain.handle(
-    IPC_CHANNELS.VIDEO_EXPORT,
-    async (_event, { filePath, defaultName }: { filePath: string; defaultName: string }) => {
-      try {
-        const { copyFile } = await import('fs/promises')
-        const sourceExtension = extname(filePath).slice(1).toLowerCase()
-        const extension = ['mp4', 'webm', 'mov'].includes(sourceExtension) ? sourceExtension : 'mp4'
-        const result = await dialog.showSaveDialog({
-          defaultPath: `${defaultName.replace(/\.[^.]+$/, '')}.${extension}`,
-          filters: [{ name: 'Videos', extensions: [extension] }]
-        })
-        if (result.canceled || !result.filePath) {
-          return { success: false, cancelled: true }
-        }
-        await copyFile(filePath, result.filePath)
         return { success: true, filePath: result.filePath }
       } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : 'Export failed' }

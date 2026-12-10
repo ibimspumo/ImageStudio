@@ -35,9 +35,7 @@ interface WorkspaceStore {
   persistToDisk: () => Promise<void>
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('WorkspaceStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('WorkspaceStore', 'Persist failed', err)), 500)
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   workspaces: [],

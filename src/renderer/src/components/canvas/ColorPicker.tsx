@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { cn } from '../../lib/utils'
+import { useDismissOnEscape } from '../input/useDismissOnEscape'
 
 const PALETTE = [
   '#FF0000', '#FF6600', '#FFCC00', '#00CC00', '#0066FF', '#9933FF',
@@ -17,6 +18,7 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
   const [open, setOpen] = useState(false)
   const [hexInput, setHexInput] = useState(value)
   const panelRef = useRef<HTMLDivElement>(null)
+  useDismissOnEscape(open, () => setOpen(false))
 
   useEffect(() => {
     setHexInput(value)
@@ -42,48 +44,20 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
 
   return (
     <div className="relative" ref={panelRef}>
-      <button
-        onClick={() => setOpen(!open)}
-        className="no-drag flex items-center gap-1.5 h-8 px-2 rounded-lg bg-surface-3 hover:bg-surface-4 border border-border-base transition-all"
-        title="Farbe"
-      >
-        <div
-          className="w-5 h-5 rounded-md border border-white/20 shadow-sm"
-          style={{ backgroundColor: value }}
-        />
+      <button type="button" className="round-btn no-drag" aria-label="Farbe" aria-expanded={open} title="Farbe" onClick={() => setOpen(!open)}>
+        <span className="h-6 w-6 rounded-full shadow-[inset_0_0_0_1px_rgb(255_255_255/30%)]" style={{ backgroundColor: value }} />
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 mt-2 bg-surface-3 border border-border-base rounded-xl shadow-[0_8px_30px_rgba(0,0,0,0.5)] p-3 z-30 animate-scale-in min-w-[220px]">
-          <div className="text-[12px] font-medium text-text-muted px-0.5 pb-2">Farbe</div>
-
-          <div className="grid grid-cols-6 gap-1.5 mb-3">
+        <div className="popover animate-scale-in absolute left-0 top-full z-30 mt-2 flex w-[232px] flex-col gap-3 !p-3" style={{ transformOrigin: 'top left' }}>
+          <div className="grid grid-cols-6 gap-2">
             {PALETTE.map((color) => (
-              <button
-                key={color}
-                onClick={() => { onChange(color); setOpen(false) }}
-                className={cn(
-                  'w-7 h-7 rounded-md border-2 transition-all hover:scale-110',
-                  value === color ? 'border-accent-main scale-110' : 'border-transparent'
-                )}
-                style={{ backgroundColor: color }}
-              />
+              <button key={color} type="button" aria-label={color} aria-pressed={value === color} onClick={() => { onChange(color); setOpen(false) }}
+                className={cn('h-7 w-7 rounded-full transition-transform duration-200 ease-[var(--ease-out)] hover:scale-110', value === color ? 'scale-110 shadow-[0_0_0_2px_var(--color-surface-0),0_0_0_4px_var(--color-text-primary)]' : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/18%)]')}
+                style={{ backgroundColor: color }} />
             ))}
           </div>
-
-          <div className="flex items-center gap-2 pt-2 border-t border-border-dim">
-            <div
-              className="w-8 h-8 rounded-lg border border-border-base shadow-inner shrink-0"
-              style={{ backgroundColor: value }}
-            />
-            <input
-              type="text"
-              value={hexInput}
-              onChange={(e) => handleHexChange(e.target.value)}
-              placeholder="#FF0000"
-              className="flex-1 h-8 rounded-lg bg-surface-4 border border-border-base px-2.5 text-[12px] text-text-primary outline-none focus:border-accent-main transition-colors font-mono"
-            />
-          </div>
+          <input type="text" aria-label="Farbe als HEX" value={hexInput} onChange={(e) => handleHexChange(e.target.value)} placeholder="#FF0000" className="field font-mono !text-[13px]" />
         </div>
       )}
     </div>

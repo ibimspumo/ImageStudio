@@ -2,7 +2,7 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, readFile, writeFile, stat, symlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { request } from 'node:http'
 import { build } from 'esbuild'
@@ -148,6 +148,11 @@ test('setup prompt includes verified client configuration and immediate authenti
   assert.match(prompt, /GET http:\/\/127\.0\.0\.1:48765\/api\/tools/)
   assert.match(prompt, /POST http:\/\/127\.0\.0\.1:48765\/api\/call/)
   assert.match(prompt, /Cloud-Runner/)
+  assert.match(prompt, /Nano Banana 3/)
+  for (const tool of ['generate', 'image_edit', 'image_cutout', 'image_layers', 'layer_stack', 'image_map', 'image_vectorize', 'vector_text', 'image_upscale', 'preview_image_tool', 'get_capabilities.workbench', 'uiOnly']) assert.ok(prompt.includes(tool), tool)
+  assert.match(prompt, /einem einzigen Modell, Nano Banana 3/)
+  assert.match(prompt, /Editor für ein vorhandenes Bild/)
+  assert.doesNotMatch(prompt, /Video|Startbild|Modellkatalog/)
 })
 
 test('service defaults disabled, persists its secret privately, validates configuration and recovers from occupied port', async (t) => {
@@ -191,7 +196,8 @@ test('media import copies recognized files; export is noninteractive, exclusive,
   const source = join(storage, 'original.png')
   await writeFile(source, png)
   const imported = await media.importMedia({ source, name: 'Reference image' })
-  assert.equal(imported.kind, 'image')
+  assert.equal(imported.mimeType, 'image/png')
+  assert.equal('kind' in imported, false)
   assert.notEqual(imported.filePath, source)
   assert.deepEqual(await readFile(imported.filePath), png)
   const read = await media.readMedia({ filePath: imported.filePath })
@@ -209,6 +215,20 @@ test('media import copies recognized files; export is noninteractive, exclusive,
   const disguised = join(storage, 'secret.png')
   await writeFile(disguised, 'not image data')
   await assert.rejects(media.importMedia({ source: disguised }), /Unsupported media/)
+  const video = join(storage, 'clip.mp4')
+  await writeFile(video, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom')]))
+  await assert.rejects(media.importMedia({ source: video }), /Unsupported media/)
+  const svg = join(dirname(imported.filePath), 'vector.svg')
+  const document = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><text>Nord</text></svg>'
+  await writeFile(svg, document)
+  assert.equal((await media.readMedia({ filePath: svg })).mimeType, 'image/svg+xml')
+  const svgDestination = join(storage, 'output', 'vector.svg')
+  await media.exportMedia({ filePath: svg, destination: svgDestination })
+  assert.equal(await readFile(svgDestination, 'utf8'), document)
+  const fakeSvg = join(dirname(imported.filePath), 'fake.svg')
+  await writeFile(fakeSvg, 'not a vector document')
+  await assert.rejects(media.readMedia({ filePath: fakeSvg }), /not an SVG/)
+  await assert.rejects(media.exportMedia({ filePath: fakeSvg, destination: join(storage, 'output', 'fake.svg') }), /not an SVG/)
   const escape = join(imported.filePath, '..', 'escape.png')
   await symlink(source, escape)
   await assert.rejects(media.readMedia({ filePath: escape }), /Only media in/)

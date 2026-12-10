@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid'
 import { compressImage, collectionImagesAsBase64 } from './image-utils'
+import { logger } from './logger'
 import type { GenerateOptions } from '../hooks/useImageGeneration'
 import type { CanvasCollectionMention, ColorMapping } from '../stores/canvas-store'
 import type { AspectRatio, Resolution } from '../types/api'
@@ -15,16 +16,14 @@ export interface CanvasExpertInput {
   generalAttachments: string[]
   collectionsByField: Record<string, CanvasCollectionMention[]>
   aspectRatio: AspectRatio
-  customRatio: string
   resolution: Resolution
   imageCount: number
-  selectedModels: string[]
 }
 
 /** Shared by the Expert panel and MCP; prompt, reference labels and sketch storage stay identical. */
 export async function buildCanvasExpertRequest(input: CanvasExpertInput): Promise<GenerateOptions> {
   const { canvasBase64, colorMappings, generalPrompt, generalAttachments, collectionsByField,
-    aspectRatio, customRatio, resolution, imageCount, selectedModels } = input
+    aspectRatio, resolution, imageCount } = input
   const { compressedCanvas, canvasSketchPath } = await prepareCanvasSketch(canvasBase64)
 
   // Build color map text
@@ -106,20 +105,16 @@ export async function buildCanvasExpertRequest(input: CanvasExpertInput): Promis
     })
   }
 
-  const resolvedAspectRatio = aspectRatio === 'custom' ? customRatio : aspectRatio
-
   return {
     prompt: `Canvas: ${displayPrompt}`,
     apiPrompt,
-    aspectRatio: resolvedAspectRatio,
+    aspectRatio,
     resolution,
     imageCount,
     attachments,
     labeledAttachments,
-    models: selectedModels,
     canvasSketchPath,
   }
-
 }
 
 /** Sketch preparation shared by both UI generation modes and automation. */
@@ -130,7 +125,7 @@ export async function prepareCanvasSketch(canvasBase64: string): Promise<{ compr
     const result = await window.api.saveImage(canvasBase64, `canvas-sketch-${nanoid()}.png`)
     if (result.success && result.filePath) canvasSketchPath = result.filePath
   } catch (error) {
-    console.error('Failed to save canvas sketch for compare', error)
+    logger.error('Canvas', 'Failed to save canvas sketch for compare', error)
   }
   return { compressedCanvas, canvasSketchPath }
 }

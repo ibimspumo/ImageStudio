@@ -1,4 +1,4 @@
-import { Plus, X, FolderOpen } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import type { ImageRef } from '../../types/api'
 import { toDisplayUrl } from '../../stores/gallery-store'
 
@@ -18,65 +18,22 @@ interface AttachmentStripProps {
   onAddMore: () => void
 }
 
-export function AttachmentStrip({
-  imageRefs,
-  collectionRefs,
-  onRemoveImage,
-  onRemoveCollection,
-  onAddMore,
-}: AttachmentStripProps) {
+/** What is attached to the prompt: collections as tokens, single pictures as small tiles. */
+export function AttachmentStrip({ imageRefs, collectionRefs, onRemoveImage, onRemoveCollection, onAddMore }: AttachmentStripProps) {
+  if (!imageRefs.length && !collectionRefs.length) return null
   return (
-    <>
-      {/* Collection refs */}
-      {collectionRefs.length > 0 && (
-        <div className="flex items-center gap-2 px-5 pb-3 overflow-x-auto">
-          {collectionRefs.map((cRef) => (
-            <div key={cRef.id} className="shrink-0 group animate-scale-in flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-accent-main/8 border border-accent-main/20">
-              {cRef.thumbnail ? (
-                <img src={toDisplayUrl(cRef.thumbnail)} alt="" className="w-5 h-5 rounded object-cover" />
-              ) : (
-                <FolderOpen className="w-4 h-4 text-accent-main" />
-              )}
-              <span className="text-[12px] font-medium text-accent-bright">@{cRef.name}</span>
-              <span className="text-[12px] text-text-muted">{cRef.images.length}</span>
-              <button
-                aria-label={`Sammlung ${cRef.name} entfernen`}
-                onClick={() => onRemoveCollection(cRef.id)}
-                className="w-4 h-4 rounded-full flex items-center justify-center text-text-muted hover:text-danger transition-colors"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Image refs */}
-      {imageRefs.length > 0 && (
-        <div className="flex items-center gap-2 px-5 pb-4 pt-2 overflow-x-auto">
-          {imageRefs.map((ref) => (
-            <div key={ref.id} className="relative shrink-0 group/thumb animate-scale-in" title={ref.name}>
-              <div className="w-12 h-12 rounded-xl overflow-hidden border border-border-base/80 shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
-                <img src={ref.base64} alt={ref.name} className="w-full h-full object-cover" />
-              </div>
-              <button
-                aria-label={`Referenz ${ref.name} entfernen`}
-                onClick={() => onRemoveImage(ref.id)}
-                className="absolute -top-1.5 -right-1.5 w-4.5 h-4.5 rounded-full bg-surface-1 border border-border-base flex items-center justify-center opacity-100 transition-all hover:bg-danger hover:border-danger hover:text-white text-text-muted shadow-md"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          ))}
-          <button
-            onClick={onAddMore}
-            className="no-drag shrink-0 w-12 h-12 rounded-xl flex items-center justify-center border border-dashed border-border-base text-text-muted hover:text-text-secondary hover:border-border-bright transition-all"
-            title="Weitere Referenzbilder hinzufügen"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-    </>
+    <div className="flex items-center gap-2 overflow-x-auto px-5 pb-3 pt-1">
+      {collectionRefs.map(collection => <span key={collection.id} className="token shrink-0 !pl-1.5" title={`${collection.images.length} Bilder`}>
+        {collection.thumbnail && <img src={toDisplayUrl(collection.thumbnail)} alt="" className="h-5 w-5 rounded-full object-cover" />}
+        <span className="pl-1">@{collection.name}</span>
+        <button type="button" aria-label={`Sammlung ${collection.name} entfernen`} onClick={() => onRemoveCollection(collection.id)}><X className="h-3 w-3" /></button>
+      </span>)}
+      {imageRefs.map(reference => <div key={reference.id} className="group/tile relative shrink-0 animate-scale-in" title={reference.name}>
+        <img src={reference.base64} alt={reference.name} className="h-12 w-12 rounded-[14px] object-cover shadow-[0_6px_16px_-6px_rgb(0_0_0/70%)]" />
+        <button type="button" className="round-btn on-picture !absolute -right-1.5 -top-1.5 !h-5 !w-5 opacity-0 transition-opacity focus-visible:opacity-100 group-hover/tile:opacity-100" aria-label={`Referenz ${reference.name} entfernen`}
+          onClick={() => onRemoveImage(reference.id)}><X className="h-3 w-3" /></button>
+      </div>)}
+      {imageRefs.length > 0 && <button type="button" className="control no-drag h-12 w-12 shrink-0 !rounded-[14px]" aria-label="Weitere Referenzbilder hinzufügen" title="Weitere Referenzbilder hinzufügen" onClick={onAddMore}><Plus className="h-4 w-4" /></button>}
+    </div>
   )
 }

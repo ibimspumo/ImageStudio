@@ -34,9 +34,7 @@ interface PresetsStore {
   persistToDisk: () => Promise<void>
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('PresetsStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('PresetsStore', 'Persist failed', err)), 500)
 
 export const usePresetsStore = create<PresetsStore>((set, get) => ({
   presets: [],

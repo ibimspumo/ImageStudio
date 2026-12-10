@@ -3,26 +3,31 @@ import { nativeImage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { embedPngTextChunks } from '../services/png-metadata'
 
 const MAX_MEDIA_BYTES = 250 * 1024 * 1024
-type MediaFormat = { kind: 'image' | 'video'; mimeType: string; extension: string }
+type MediaFormat = { mimeType: string; extension: string }
 
 function detectFormat(data: Buffer): MediaFormat {
-  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { kind: 'image', mimeType: 'image/png', extension: 'png' }
-  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return { kind: 'image', mimeType: 'image/jpeg', extension: 'jpg' }
-  if (/^GIF8[79]a$/.test(data.toString('ascii', 0, 6))) return { kind: 'image', mimeType: 'image/gif', extension: 'gif' }
-  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return { kind: 'image', mimeType: 'image/webp', extension: 'webp' }
+  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mimeType: 'image/png', extension: 'png' }
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return { mimeType: 'image/jpeg', extension: 'jpg' }
+  if (/^GIF8[79]a$/.test(data.toString('ascii', 0, 6))) return { mimeType: 'image/gif', extension: 'gif' }
+  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return { mimeType: 'image/webp', extension: 'webp' }
   if (data.toString('ascii', 4, 8) === 'ftyp') {
     const brands = data.toString('ascii', 8, Math.min(data.length, 40))
     if (/avif|avis/.test(brands)) throw new Error('AVIF import is not supported. Convert it to PNG or JPEG first.')
     if (/heic|heix|hevc|hevx|mif1/.test(brands)) throw new Error('HEIC is not supported. Convert it to PNG or JPEG first.')
-    return { kind: 'video', mimeType: /qt  /.test(brands) ? 'video/quicktime' : 'video/mp4', extension: /qt  /.test(brands) ? 'mov' : 'mp4' }
   }
-  if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && data.subarray(0, 4096).includes(Buffer.from('webm'))) return { kind: 'video', mimeType: 'video/webm', extension: 'webm' }
-  throw new Error('Unsupported media. Use PNG, JPEG, GIF, WebP, MP4, MOV, or WebM.')
+  throw new Error('Unsupported media. Use PNG, JPEG, GIF or WebP.')
+}
+
+/** The editable file of a layered vector result, which sits next to its preview in the library. */
+function detectLibraryFormat(filePath: string, header: Buffer): MediaFormat {
+  if (extname(filePath).toLowerCase() !== '.svg') return detectFormat(header)
+  if (!/<svg[\s>]/i.test(header.toString('utf8'))) throw new Error('This file is not an SVG document.')
+  return { mimeType: 'image/svg+xml', extension: 'svg' }
 }
 
 async function downloadMedia(source: string): Promise<Buffer> {
@@ -51,12 +56,10 @@ export function createAutomationMedia(userDataPath: string) {
   async function ownedFile(filePath: unknown): Promise<string> {
     if (typeof filePath !== 'string' || !isAbsolute(filePath)) throw new Error('An absolute media filePath is required.')
     const resolved = await realpath(filePath)
-    const roots = await Promise.all(['images', 'videos'].map(async (folder) => {
-      const root = join(basePath, folder)
-      await mkdir(root, { recursive: true })
-      return realpath(root)
-    }))
-    if (!roots.some((root) => { const rel = relative(root, resolved); return rel !== '' && !rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel) })) throw new Error('Only media in the ImageStudio library can be read or exported. Import external files first.')
+    const root = join(basePath, 'images')
+    await mkdir(root, { recursive: true })
+    const rel = relative(await realpath(root), resolved)
+    if (rel === '' || rel.startsWith(`..${sep}`) || rel === '..' || isAbsolute(rel)) throw new Error('Only media in the ImageStudio library can be read or exported. Import external files first.')
     return resolved
   }
 
@@ -74,20 +77,24 @@ export function createAutomationMedia(userDataPath: string) {
         data = await readFile(filePath)
       }
       const format = detectFormat(data)
-      const directory = join(basePath, format.kind === 'video' ? 'videos' : 'images')
+      const directory = join(basePath, 'images')
       await mkdir(directory, { recursive: true })
       const filePath = join(directory, `import-${randomUUID()}.${format.extension}`)
       await writeFile(filePath, data, { flag: 'wx' })
-      const dimensions = format.kind === 'image' ? nativeImage.createFromBuffer(data).getSize() : undefined
-      return { success: true as const, filePath, kind: format.kind, mimeType: format.mimeType, size: data.length, name: typeof input.name === 'string' ? input.name : basename(new URL(source, 'file:///').pathname), ...(dimensions?.width ? dimensions : {}) }
+      const dimensions = nativeImage.createFromBuffer(data).getSize()
+      return { success: true as const, filePath, mimeType: format.mimeType, size: data.length, name: typeof input.name === 'string' ? input.name : basename(new URL(source, 'file:///').pathname), ...(dimensions.width ? dimensions : {}) }
     },
     async readMedia(input: { filePath: string }) {
       const filePath = await ownedFile(input?.filePath)
       const info = await stat(filePath)
       const handle = await import('node:fs/promises').then(({ open }) => open(filePath, 'r'))
       let format: MediaFormat
-      try { const header = Buffer.alloc(4096); const { bytesRead } = await handle.read(header, 0, header.length, 0); format = detectFormat(header.subarray(0, bytesRead)) } finally { await handle.close() }
-      return { success: true as const, filePath, uri: pathToFileURL(filePath).href, kind: format.kind, mimeType: format.mimeType, size: info.size }
+      try {
+        const header = Buffer.alloc(4096)
+        const { bytesRead } = await handle.read(header, 0, header.length, 0)
+        format = detectLibraryFormat(filePath, header.subarray(0, bytesRead))
+      } finally { await handle.close() }
+      return { success: true as const, filePath, uri: pathToFileURL(filePath).href, mimeType: format.mimeType, size: info.size }
     },
     async exportMedia(input: { filePath: string; destination: string; overwrite?: boolean; metadata?: Record<string, string> }) {
       const filePath = await ownedFile(input?.filePath)

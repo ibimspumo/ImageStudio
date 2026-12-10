@@ -1,45 +1,20 @@
-import { Layers } from 'lucide-react'
-import { cn } from '../../lib/utils'
+import { Minus, Plus } from 'lucide-react'
+import { AVAILABLE_MODELS } from '../../types/api'
 
 interface ImageCountSelectorProps {
   value: number
   onChange: (value: number) => void
-  /** Upper bound derived from the selected models */
-  max?: number
 }
 
-export function ImageCountSelector({ value, onChange, max = 4 }: ImageCountSelectorProps) {
-  const decrement = () => onChange(Math.max(1, value - 1))
-  const increment = () => onChange(Math.min(max, value + 1))
+const max = AVAILABLE_MODELS[0].maxImagesPerRequest
 
+/** How many pictures one prompt makes: a count between two steps. */
+export function ImageCountSelector({ value, onChange }: ImageCountSelectorProps) {
   return (
-    <div className="no-drag shrink-0 flex items-center h-9 rounded-lg bg-surface-3 border border-border-base overflow-hidden">
-      <button
-        aria-label="Weniger Bilder"
-        onClick={decrement}
-        disabled={value <= 1}
-        className={cn(
-          'flex items-center justify-center w-7 h-full text-[14px] font-medium transition-all',
-          value <= 1 ? 'text-text-muted cursor-not-allowed' : 'text-text-secondary hover:text-text-primary hover:bg-surface-4'
-        )}
-      >
-        −
-      </button>
-      <span className="flex items-center gap-1 px-1.5 text-[12px] font-medium text-text-secondary">
-        <Layers className="w-3.5 h-3.5" />
-        {value} {value === 1 ? 'Bild' : 'Bilder'}
-      </span>
-      <button
-        aria-label="Mehr Bilder"
-        onClick={increment}
-        disabled={value >= max}
-        className={cn(
-          'flex items-center justify-center w-7 h-full text-[14px] font-medium transition-all',
-          value >= max ? 'text-text-muted cursor-not-allowed' : 'text-text-secondary hover:text-text-primary hover:bg-surface-4'
-        )}
-      >
-        +
-      </button>
+    <div role="group" aria-label="Anzahl" className="no-drag inline-flex h-[38px] shrink-0 items-center rounded-full bg-[var(--rest)] px-[3px]">
+      <button type="button" className="icon-btn" aria-label="Weniger Bilder" disabled={value <= 1} onClick={() => onChange(Math.max(1, value - 1))}><Minus className="h-3.5 w-3.5" /></button>
+      <span className="min-w-[58px] px-1 text-center text-[13px] font-[550] tabular-nums text-text-secondary">{value} {value === 1 ? 'Bild' : 'Bilder'}</span>
+      <button type="button" className="icon-btn" aria-label="Mehr Bilder" disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))}><Plus className="h-3.5 w-3.5" /></button>
     </div>
   )
 }

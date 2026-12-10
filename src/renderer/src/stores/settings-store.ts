@@ -1,7 +1,5 @@
 import { create } from 'zustand'
 import type { AppSettings } from '../types/settings'
-import { DEFAULT_MODEL, normalizeModelId } from '../types/api'
-import { DEFAULT_VIDEO_MODEL } from '../types/api'
 
 interface SettingsStore extends AppSettings {
   hydrated: boolean
@@ -23,7 +21,6 @@ function serializeSettingsWrite(write: () => Promise<void>): Promise<void> {
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
   falApiKey: '',
   falBillingApiKey: '',
-  defaultModel: DEFAULT_MODEL,
   printPrompt: '',
   defaultPrintFormat: 'a4-portrait',
   defaultPrintStyle: 'auto',
@@ -31,7 +28,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   defaultAspectRatio: '1:1',
   defaultResolution: '2K',
   defaultImageCount: 1,
-  defaultVideoModel: DEFAULT_VIDEO_MODEL,
+  defaultThinkingLevel: 'medium',
+  thumbnailFollowUp: 'none',
   autoCheckUpdates: true,
   antiDetection: true,
   hydrated: false,
@@ -39,12 +37,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   hydrate: async () => {
     try {
       const settings = (await window.api.getSettings()) as unknown as AppSettings
-      set({
-        ...settings,
-        // Guard against model ids stored before the move to fal.ai
-        defaultModel: normalizeModelId(settings.defaultModel),
-        hydrated: true,
-      })
+      set({ ...settings, hydrated: true })
     } catch {
       // Even if loading fails, mark as hydrated so the UI can show the correct state
       set({ hydrated: true })

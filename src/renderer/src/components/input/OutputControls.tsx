@@ -1,24 +1,43 @@
-import type { OutputFormat } from '../../types/api'
-import { useSettingsStore } from '../../stores/settings-store'
-import { TuneGroup, TuneOption } from './TunePanel'
+import { Globe, Images } from 'lucide-react'
+import { THINKING_LEVELS, type ThinkingLevel } from '../../types/api'
+import { LiquidTabs } from '../shared/LiquidTabs'
+import { TuneGroup } from './TunePanel'
+import type { ResultKind } from './composer'
 
-export interface OutputControlProps {
-  outputFormat?: OutputFormat
-  onOutputFormatChange?: (format: OutputFormat) => void
-  outputCompression?: number
-  onOutputCompressionChange?: (compression: number | undefined) => void
+export const THINKING_LABELS: Record<ThinkingLevel, string> = { minimal: 'Schnell', medium: 'Ausgewogen', high: 'Gründlich' }
+const THINKING_HINTS: Record<ThinkingLevel, string> = {
+  minimal: 'Für schnelle Entwürfe',
+  medium: 'Für den Alltag',
+  high: 'Für dichten Text, Layouts und feine Details; braucht länger und kostet mehr',
 }
-export function OutputControls({ outputFormat = 'png', onOutputFormatChange, outputCompression, onOutputCompressionChange, supportsCompression, transparent }: OutputControlProps & { supportsCompression: boolean; transparent?: boolean }) {
-  const antiDetection = useSettingsStore((s) => s.antiDetection)
-  if (!onOutputFormatChange) return null
-  return <TuneGroup label="Provider-Format">
-    {(['png', 'jpeg', 'webp'] as const).map((format) => <TuneOption key={format} selected={outputFormat === format} disabled={transparent && format === 'jpeg'} onClick={() => onOutputFormatChange(format)} title={transparent && format === 'jpeg' ? 'JPEG unterstützt keine Transparenz' : undefined}>{format.toUpperCase()}</TuneOption>)}
-    {supportsCompression && outputFormat !== 'png' && onOutputCompressionChange && <div className="w-full mt-2 text-[12px] text-text-secondary">
-      <span className="flex justify-between"><span>Provider-Kompression · Bildqualität</span><span className="tabular-nums">{outputCompression == null ? 'Provider-Standard' : `${outputCompression}%`}</span></span>
-      <input aria-label="Provider-Kompression Bildqualität" type="range" min={0} max={100} step={1} value={outputCompression ?? 100} onChange={(e) => onOutputCompressionChange(Number(e.target.value))} className="w-full mt-2 accent-accent-main" />
-      <span className="flex justify-between text-text-secondary"><span>Kleinere Datei</span><span>Höchste Qualität</span></span>
-      {outputCompression != null && <button type="button" className="mt-2 rounded-md text-[12px] text-text-secondary hover:text-text-primary underline underline-offset-2 focus-visible:outline-accent-main" onClick={() => onOutputCompressionChange(undefined)}>Provider-Standard wiederherstellen</button>}
-    </div>}
-    {antiDetection && <p className="w-full mt-1 text-[12px] leading-relaxed text-text-secondary">JPEG-Nachbearbeitung ist aktiv; die gespeicherte Datei kann vom Provider-Format abweichen.</p>}
-  </TuneGroup>
+
+export function ThinkingGroup({ value, onChange }: { value: ThinkingLevel; onChange: (value: ThinkingLevel) => void }) {
+  return (
+    <TuneGroup label="Sorgfalt">
+      <LiquidTabs label="Sorgfalt" value={value} onChange={onChange} tabs={THINKING_LEVELS.map(level => ({ value: level, label: THINKING_LABELS[level], title: THINKING_HINTS[level] }))} />
+    </TuneGroup>
+  )
+}
+
+/**
+ * One choice instead of three settings: a picture, a picture on real
+ * transparency (always PNG), or a vector file with editable text.
+ */
+export function OutputGroup({ value, onChange, transparency }: { value: ResultKind; onChange: (value: ResultKind) => void; transparency: boolean }) {
+  const tabs = [
+    { value: 'image' as const, label: 'Bild' },
+    ...(transparency ? [{ value: 'transparent' as const, label: 'Transparent', title: 'PNG mit echtem Alphakanal' }] : []),
+    { value: 'vector' as const, label: 'Vektor', title: 'SVG mit Ebenen und editierbarem Text' },
+  ]
+  return <TuneGroup label="Ergebnis"><LiquidTabs label="Ergebnis" value={value} onChange={onChange} tabs={tabs} /></TuneGroup>
+}
+
+/** Let the model look things up before it draws. */
+export function SearchGroup({ web, images, onChange }: { web: boolean; images: boolean; onChange: (patch: { webSearch?: boolean; imageSearch?: boolean }) => void }) {
+  return (
+    <TuneGroup label="Nachschlagen">
+      <button type="button" role="switch" aria-checked={web} className={`chip ${web ? 'is-selected' : ''}`} title="Das Modell schlägt aktuelle Fakten im Web nach" onClick={() => onChange({ webSearch: !web })}><Globe className="h-3.5 w-3.5" />Web</button>
+      <button type="button" role="switch" aria-checked={images} className={`chip ${images ? 'is-selected' : ''}`} title="Das Modell sucht Bilder als Vorlage für reale Motive" onClick={() => onChange({ imageSearch: !images })}><Images className="h-3.5 w-3.5" />Bilder</button>
+    </TuneGroup>
+  )
 }

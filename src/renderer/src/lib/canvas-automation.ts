@@ -98,7 +98,7 @@ async function executeCanvasReferenceCommand(name: string, args: Record<string, 
     let source = args.source as string
     if (!source.startsWith('data:image/')) {
       const image = useGalleryStore.getState().images.find((entry) => entry.id === source)
-      if (!image || image.type === 'video' || image.isLoading || !image.filePath) throw new Error('source must be a completed gallery image ID or image data URL; import files/URLs with import_media first.')
+      if (!image || image.isLoading || !image.filePath) throw new Error('source must be a completed gallery image ID or image data URL; import files/URLs with import_media first.')
       source = image.filePath
     }
     const compressed = await compressImage(await localReferenceData(source))

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import { DEFAULT_MODEL, type AspectRatio, type Resolution } from '../types/api'
+import { parseRatio, type AspectRatio, type Resolution } from '../types/api'
 
 export interface CanvasLayer {
   id: string
@@ -27,7 +27,6 @@ export interface CanvasCollectionMention {
 interface CanvasState {
   isOpen: boolean
   aspectRatio: AspectRatio
-  customRatio: string
   canvasWidth: number
   canvasHeight: number
 
@@ -46,12 +45,10 @@ interface CanvasState {
   mode: CanvasMode
   colorMappings: ColorMapping[]
   generalPrompt: string
-  expertModels: string[]
   expertResolution: Resolution
   expertImageCount: number
   generalAttachments: string[]
   collectionsByField: Record<string, CanvasCollectionMention[]>
-  setExpertModels: (models: string[]) => void
   setExpertResolution: (resolution: Resolution) => void
   setExpertImageCount: (count: number) => void
   setGeneralAttachments: (attachments: string[]) => void
@@ -59,7 +56,7 @@ interface CanvasState {
 
   open: () => void
   close: () => void
-  setAspectRatio: (ratio: AspectRatio, custom?: string) => void
+  setAspectRatio: (ratio: AspectRatio) => void
   recalcDimensions: () => void
   addLayer: () => void
   removeLayer: (id: string) => void
@@ -84,22 +81,12 @@ interface CanvasState {
 
 const BASE_DIMENSION = 1024
 
-function computeDimensions(ratio: AspectRatio, customRatio: string): { width: number; height: number } {
-  let w = 1
-  let h = 1
-
-  const ratioStr = ratio === 'custom' ? customRatio : ratio
-  const parts = ratioStr.split(':')
-  if (parts.length === 2) {
-    w = parseInt(parts[0]) || 1
-    h = parseInt(parts[1]) || 1
-  }
-
-  if (w >= h) {
-    return { width: BASE_DIMENSION, height: Math.round(BASE_DIMENSION * (h / w)) }
-  } else {
-    return { width: Math.round(BASE_DIMENSION * (w / h)), height: BASE_DIMENSION }
-  }
+/** The sketch surface for a ratio; `auto` has no shape of its own and draws on a square. */
+function computeDimensions(ratio: AspectRatio): { width: number; height: number } {
+  const value = parseRatio(ratio) ?? 1
+  return value >= 1
+    ? { width: BASE_DIMENSION, height: Math.round(BASE_DIMENSION / value) }
+    : { width: Math.round(BASE_DIMENSION * value), height: BASE_DIMENSION }
 }
 
 const defaultLayerId = nanoid()
@@ -107,7 +94,6 @@ const defaultLayerId = nanoid()
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   isOpen: false,
   aspectRatio: '1:1',
-  customRatio: '4:3',
   canvasWidth: BASE_DIMENSION,
   canvasHeight: BASE_DIMENSION,
 
@@ -126,12 +112,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   mode: 'simple',
   colorMappings: [],
   generalPrompt: '',
-  expertModels: [DEFAULT_MODEL],
   expertResolution: '2K',
   expertImageCount: 1,
   generalAttachments: [],
   collectionsByField: {},
-  setExpertModels: (expertModels) => set({ expertModels }),
   setExpertResolution: (expertResolution) => set({ expertResolution }),
   setExpertImageCount: (expertImageCount) => set({ expertImageCount }),
   setGeneralAttachments: (generalAttachments) => set({ generalAttachments }),
@@ -140,15 +124,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   open: () => set({ isOpen: true }),
   close: () => set({ isOpen: false }),
 
-  setAspectRatio: (ratio, custom) => {
-    const customRatio = custom || get().customRatio
-    const dims = computeDimensions(ratio, customRatio)
-    set({ aspectRatio: ratio, customRatio, canvasWidth: dims.width, canvasHeight: dims.height })
+  setAspectRatio: (ratio) => {
+    const dims = computeDimensions(ratio)
+    set({ aspectRatio: ratio, canvasWidth: dims.width, canvasHeight: dims.height })
   },
 
   recalcDimensions: () => {
-    const { aspectRatio, customRatio } = get()
-    const dims = computeDimensions(aspectRatio, customRatio)
+    const dims = computeDimensions(get().aspectRatio)
     set({ canvasWidth: dims.width, canvasHeight: dims.height })
   },
 

@@ -1,162 +1,72 @@
 import { useState } from 'react'
-import { X, Plus, Pencil, Trash2, Lock, ArrowLeft } from 'lucide-react'
+import { Plus, Search, Trash2 } from 'lucide-react'
 import { usePresetsStore, type StylePreset } from '../../stores/presets-store'
-import { cn } from '../../lib/utils'
+import { EmptyLine, Modal, ModalActions, SheetPage } from '../shared/sheet'
 
 interface PresetsDialogProps {
-  onClose: () => void
-  embedded?: boolean
   onUsePreset?: (id: string) => void
 }
 
-type View = 'list' | 'create' | 'edit'
+/** `id` is set while an existing style is edited. */
+interface Draft { id?: string; name: string; suffix: string; icon: string }
 
-export function PresetsDialog({ onClose, embedded = false, onUsePreset }: PresetsDialogProps) {
+function PresetRow({ preset, onUse, onEdit, onDelete }: { preset: StylePreset; onUse?: () => void; onEdit: () => void; onDelete?: () => void }) {
+  return <article className="panel-row group relative" title={preset.suffix}>
+    <span aria-hidden="true" className="panel-thumb flex items-center justify-center bg-white/[0.06] text-[22px]">{preset.icon || '✦'}</span>
+    <span className="min-w-0 flex-1">
+      <h3 className="truncate text-[14px] font-medium text-text-primary">{preset.name}</h3>
+      <p className="truncate text-[12px] text-text-muted">{preset.suffix}</p>
+    </span>
+    <button type="button" className="absolute inset-0 rounded-[inherit]" aria-label={`Stil ${preset.name} bearbeiten`} onClick={onEdit} />
+    <span className="relative flex items-center gap-1 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100">
+      {onUse && <button type="button" className="chip !h-8" title="Für das nächste Bild verwenden" onClick={onUse}>Verwenden</button>}
+      {onDelete && <button type="button" className="icon-btn" aria-label={`Stil ${preset.name} löschen`} onClick={onDelete}><Trash2 className="h-4 w-4" /></button>}
+    </span>
+  </article>
+}
+
+export function PresetsDialog({ onUsePreset }: PresetsDialogProps) {
   const { presets, addPreset, updatePreset, removePreset } = usePresetsStore()
   const [search, setSearch] = useState('')
-  const [view, setView] = useState<View>('list')
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [name, setName] = useState('')
-  const [suffix, setSuffix] = useState('')
-  const [icon, setIcon] = useState('')
-
-  const handleCreate = () => {
-    if (!name.trim() || !suffix.trim()) return
-    addPreset(name.trim(), suffix.trim(), icon || undefined)
-    setView('list')
-    setName('')
-    setSuffix('')
-    setIcon('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const query = search.trim().toLocaleLowerCase('de')
+  const shown = presets.filter(preset => preset.name.toLocaleLowerCase('de').includes(query))
+  const complete = !!draft && !!draft.name.trim() && !!draft.suffix.trim()
+  const save = (): void => {
+    if (!draft || !complete) return
+    if (draft.id) updatePreset(draft.id, { name: draft.name.trim(), suffix: draft.suffix.trim(), icon: draft.icon || undefined })
+    else addPreset(draft.name.trim(), draft.suffix.trim(), draft.icon || undefined)
+    setDraft(null)
   }
 
-  const handleUpdate = () => {
-    if (!editingId || !name.trim() || !suffix.trim()) return
-    updatePreset(editingId, { name: name.trim(), suffix: suffix.trim(), icon: icon || undefined })
-    setView('list')
-    setEditingId(null)
-    setName('')
-    setSuffix('')
-    setIcon('')
-  }
-
-  const startEdit = (preset: StylePreset) => {
-    setEditingId(preset.id)
-    setName(preset.name)
-    setSuffix(preset.suffix)
-    setIcon(preset.icon || '')
-    setView('edit')
-  }
-
-  return (
-    <div className={embedded ? "h-full min-h-0 flex flex-col" : "absolute inset-0 z-50 bg-black/70 flex items-center justify-center animate-overlay-in"} onClick={embedded ? undefined : onClose}>
-      <div className={embedded ? "flex flex-col h-full min-h-0" : "bg-surface-1 border border-border-base rounded-2xl w-full max-w-2xl mx-4 max-h-[85vh] flex flex-col animate-scale-in"} onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="flex items-center justify-between px-7 py-5 border-b border-border-dim">
-          <div className="flex items-center gap-2">
-            {view !== 'list' && (
-              <button onClick={() => { setView('list'); setEditingId(null) }} className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-3 transition-colors">
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
-            <h2 className="text-2xl font-semibold text-text-primary">
-              {view === 'list' ? 'Stile' : view === 'create' ? 'Neuer Stil' : 'Stil bearbeiten'}
-            </h2>
-          </div>
-          <button hidden={embedded} aria-label="Schließen" onClick={onClose} className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-3 transition-colors">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {view === 'list' && <div className="px-7 pt-5 space-y-4"><p className="text-[13px] leading-relaxed text-text-secondary max-w-2xl">Speichere wiederkehrende Bildstile. Die Stilbeschreibung ergänzt deinen Prompt beim Erstellen.</p><input aria-label="Stile suchen" value={search} onChange={event => setSearch(event.target.value)} placeholder="Stile suchen…" className="w-full max-w-md bg-surface-2 border border-border-base rounded-lg px-3 py-2.5 text-[13px] text-text-primary placeholder:text-text-secondary outline-none focus:border-accent-main" /></div>}
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-7">
-          {view === 'list' && (
-            <div className="space-y-2">
-              {search && !presets.some(item => item.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())) && <p className="py-6 text-[13px] text-text-secondary">Keine Stile gefunden.</p>}
-              {presets.filter(item => item.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())).map((preset) => (
-                <div key={preset.id} className="flex items-center gap-3 p-4 rounded-xl bg-surface-2 border border-border-dim group hover:border-border-base transition-colors">
-                  <span className="text-[16px] w-6 text-center">{preset.icon || '✦'}</span>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-text-primary">{preset.name}</span>
-                      {preset.isBuiltIn && <Lock className="w-3 h-3 text-text-muted" />}
-                    </div>
-                    <p className="text-[13px] text-text-secondary line-clamp-2">{preset.suffix}</p>
-                  </div>
-                  <div className="flex items-center gap-1 opacity-100 transition-opacity">
-                      {onUsePreset && <button onClick={() => onUsePreset(preset.id)} className="px-3 py-2 rounded-lg text-[12px] font-medium text-accent-main hover:bg-surface-4">Verwenden</button>}
-                    <button aria-label={`Stil ${preset.name} bearbeiten`} onClick={() => startEdit(preset)} className="p-1.5 rounded-lg hover:bg-surface-3 text-text-muted hover:text-text-primary transition-colors">
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    {!preset.isBuiltIn && (
-                      <button aria-label={`Stil ${preset.name} löschen`} onClick={() => removePreset(preset.id)} className="p-1.5 rounded-lg hover:bg-surface-3 text-text-muted hover:text-danger transition-colors">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-
-              <button
-                onClick={() => { setEditingId(null); setName(''); setSuffix(''); setIcon(''); setView('create') }}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-border-dim text-text-muted hover:text-text-secondary hover:border-border-base transition-all text-[13px] font-medium"
-              >
-                <Plus className="w-4 h-4" />
-                Eigenen Stil erstellen
-              </button>
-            </div>
-          )}
-
-          {(view === 'create' || view === 'edit') && (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[13px] font-medium text-text-muted">Symbol (Emoji)</label>
-                <input
-                  value={icon}
-                  onChange={(e) => setIcon(e.target.value)}
-                  placeholder="🎬"
-                  className="w-16 h-10 text-center text-[18px] rounded-lg bg-surface-2 border border-border-base text-text-primary outline-none focus:border-accent-main/40 transition-colors"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[13px] font-medium text-text-muted">Name</label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Mein Stil"
-                  className="h-10 px-3 rounded-lg bg-surface-2 border border-border-base text-[13px] text-text-primary outline-none focus:border-accent-main/40 transition-colors placeholder:text-text-muted"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[13px] font-medium text-text-muted">Stilbeschreibung (wird an den Prompt angehängt)</label>
-                <textarea
-                  value={suffix}
-                  onChange={(e) => setSuffix(e.target.value)}
-                  placeholder="cinematic lighting, film grain, dramatic shadows..."
-                  rows={3}
-                  className="px-3 py-2 rounded-lg bg-surface-2 border border-border-base text-[13px] text-text-primary outline-none focus:border-accent-main/40 transition-colors resize-none placeholder:text-text-muted"
-                />
-              </div>
-
-              <button
-                onClick={view === 'create' ? handleCreate : handleUpdate}
-                disabled={!name.trim() || !suffix.trim()}
-                className={cn(
-                  'w-full py-2.5 rounded-xl text-[13px] font-medium transition-all',
-                  name.trim() && suffix.trim()
-                    ? 'bg-accent-main text-surface-0 hover:bg-accent-bright'
-                    : 'bg-surface-3 text-text-muted cursor-not-allowed'
-                )}
-              >
-                {view === 'create' ? 'Stil erstellen' : 'Änderungen speichern'}
-              </button>
-            </div>
-          )}
-        </div>
+  return <>
+    <SheetPage title="Stile" actions={<>
+      {presets.length > 0 && <label className="topbar-search" data-filled={!!search}>
+        <Search className="h-[18px] w-[18px]" />
+        <input aria-label="Stile suchen" value={search} onChange={event => setSearch(event.target.value)} placeholder="Suchen" />
+      </label>}
+      <button type="button" className="send-btn !px-5" onClick={() => setDraft({ name: '', suffix: '', icon: '' })}><Plus className="h-4 w-4" />Neuer Stil</button>
+    </>}>
+      {!presets.length && <EmptyLine>Ein Stil ist ein Stück Beschreibung, das an deinen Prompt angehängt wird.</EmptyLine>}
+      {presets.length > 0 && !shown.length && <EmptyLine>Nichts gefunden.</EmptyLine>}
+      <div className="stagger grid grid-cols-1 gap-2 md:grid-cols-2">
+        {shown.map(preset => <PresetRow key={preset.id} preset={preset}
+          onUse={onUsePreset && (() => onUsePreset(preset.id))}
+          onEdit={() => setDraft({ id: preset.id, name: preset.name, suffix: preset.suffix, icon: preset.icon ?? '' })}
+          onDelete={preset.isBuiltIn ? undefined : () => removePreset(preset.id)} />)}
       </div>
-    </div>
-  )
+    </SheetPage>
+
+    {draft && <Modal label={draft.id ? 'Stil bearbeiten' : 'Neuer Stil'} onClose={() => setDraft(null)} onSubmit={event => { event.preventDefault(); save() }}>
+      <div className="flex gap-2">
+        <input aria-label="Symbol" title="Ein Emoji als Symbol" className="field !w-14 !px-0 text-center !text-[18px]" maxLength={4} value={draft.icon} onChange={event => setDraft({ ...draft, icon: event.target.value })} placeholder="✦" />
+        <input autoFocus aria-label="Name" className="field !text-[16px]" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder="Mein Stil" />
+      </div>
+      <textarea aria-label="Stilbeschreibung" title="Wird an deinen Prompt angehängt" rows={4} className="field resize-none" value={draft.suffix} onChange={event => setDraft({ ...draft, suffix: event.target.value })} placeholder="cinematic lighting, film grain, dramatic shadows..." />
+      <ModalActions>
+        <button type="button" className="btn-quiet" onClick={() => setDraft(null)}>Abbrechen</button>
+        <button type="submit" className="send-btn !px-5" disabled={!complete}>Speichern</button>
+      </ModalActions>
+    </Modal>}
+  </>
 }

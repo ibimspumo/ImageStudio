@@ -15,6 +15,8 @@ export interface ThumbnailProject {
   title: string
   /** The angle or hook of the video, optional. */
   angle?: string
+  /** Link to the video (YouTube or file URL). The model watches it as context. */
+  videoUrl?: string
   color: string
   /** The thumbnail the user settled on. */
   heroImageId?: string
@@ -49,9 +51,7 @@ interface ThumbnailProjectsStore {
   persistToDisk: () => Promise<void>
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('ThumbnailProjectsStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('ThumbnailProjectsStore', 'Persist failed', err)), 500)
 
 export const useThumbnailProjectsStore = create<ThumbnailProjectsStore>((set, get) => ({
   projects: [],

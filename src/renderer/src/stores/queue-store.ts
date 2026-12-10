@@ -2,20 +2,20 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import { debounce } from '../lib/debounce'
 import { logger } from '../lib/logger'
+import type { FalBackground, ThinkingLevel } from '../../../shared/image-models'
 
+/** A queued composer request. The option fields mirror `GenerateOptions`. */
 export interface QueueItem {
   id: string
   prompt: string
-  negativePrompt?: string
   seed?: number
-  quality?: string
-  imageSize?: { width: number; height: number }
-  outputFormat?: 'png' | 'jpeg' | 'webp'
-  outputCompression?: number
-  background?: 'auto' | 'opaque' | 'transparent'
+  thinkingLevel?: ThinkingLevel
+  output?: 'image' | 'vector'
+  background?: FalBackground
+  webSearch?: boolean
+  imageSearch?: boolean
   aspectRatio: string
   resolution: string
-  models: string[]
   imageCount: number
   attachments?: string[]
   labeledAttachments?: { label: string; images: string[] }[]
@@ -43,9 +43,7 @@ interface QueueStore {
   persistToDisk: () => Promise<void>
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('QueueStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('QueueStore', 'Persist failed', err)), 500)
 
 export const useQueueStore = create<QueueStore>((set, get) => ({
   items: [],
@@ -53,7 +51,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
 
   addToQueue: (item) => {
     const id = nanoid()
-    const totalCount = item.models.length * item.imageCount
+    const totalCount = item.imageCount
     set((state) => ({
       items: [...state.items, {
         ...item,

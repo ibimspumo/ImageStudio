@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { FalBackground } from '../types/api'
+import type { FalBackground, ThinkingLevel } from '../types/api'
 
 interface PendingCropRef {
   id: string
@@ -17,13 +17,10 @@ export interface ReuseOptions {
   printStyle?: import('../../../shared/print-prompt').PrintStyle
   printMetaPrompt?: string
   background?: FalBackground
-  model?: string
   aspectRatio?: string
   resolution?: string
-  imageSize?: { width: number; height: number }
-  quality?: string
-  outputFormat?: 'png' | 'jpeg' | 'webp'
-  outputCompression?: number
+  thinkingLevel?: ThinkingLevel
+  output?: 'image' | 'vector'
 }
 
 interface PendingReuse extends ReuseOptions {

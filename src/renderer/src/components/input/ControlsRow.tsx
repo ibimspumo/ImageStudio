@@ -1,305 +1,97 @@
-import { PrintFormatSelect } from '../print/PrintFormatSelect'
-import type { PrintFormat } from '../../../../shared/print-prompt'
-import { PixelSizeControls, type PixelSizeProps } from './PixelSizeControls'
-import { OutputControls, type OutputControlProps } from './OutputControls'
-import { Send, XCircle, Settings, Brush, ListOrdered, Dices } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { ArrowUp, Lock, X } from 'lucide-react'
+import { AspectRatioSelector } from './AspectRatioSelector'
+import { ResolutionNote, ResolutionSelector } from './ResolutionSelector'
 import { ImageCountSelector } from './ImageCountSelector'
-import { ModelSelector } from './ModelSelector'
-import { PresetSelector } from './PresetSelector'
-import { TuneMenu, TuneGroup, TuneOption, TuneRow, TuneRatioOptions } from './TunePanel'
+import { OutputGroup, SearchGroup, ThinkingGroup } from './OutputControls'
+import { TuneGroup, TuneMenu } from './TunePanel'
+import { MODE_FIELDS, type ComposerSettings } from './composer'
 import { QueueButton } from '../queue/QueueButton'
 import { useQueueStore } from '../../stores/queue-store'
-import { usePresetsStore } from '../../stores/presets-store'
-import { getCombinedCapabilities } from '../../types/api'
-import type {
-  AspectRatio,
-  Resolution,
-  GptImageQuality,
-  FalBackground,
-  FalInputFidelity,
-} from '../../types/api'
-import { cn } from '../../lib/utils'
+import { useSettingsStore } from '../../stores/settings-store'
+import type { DraftMode } from '../../automation/live-drafts'
 
-interface ControlsRowProps extends PixelSizeProps, OutputControlProps {
-  printFormat?: PrintFormat
-  onPrintFormatChange?: (format: PrintFormat) => void
-  selectedModels: string[]
-  onModelsChange: (models: string[]) => void
-  aspectRatio: AspectRatio
-  onAspectRatioChange: (v: AspectRatio) => void
-  customRatio: string
-  onCustomRatioChange: (v: string) => void
-  resolution: Resolution
-  onResolutionChange: (v: Resolution) => void
-  imageCount: number
-  onImageCountChange: (v: number) => void
-  quality?: GptImageQuality
-  onQualityChange?: (v: GptImageQuality) => void
-  background?: FalBackground
-  onBackgroundChange?: (v: FalBackground) => void
-  inputFidelity?: FalInputFidelity
-  onInputFidelityChange?: (v: FalInputFidelity) => void
-  /** input_fidelity only exists on the edit endpoint. */
-  hasReferences?: boolean
+interface ControlsRowProps {
+  mode: DraftMode
+  /** What the user set. */
+  settings: ComposerSettings
+  /** What the request is sent with; differs where the mode fixes a value. */
+  effective: ComposerSettings
+  onChange: (patch: Partial<ComposerSettings>) => void
+  /** Mode settings at the top of the drawer, and how many of them deviate from their default. */
+  tuneGroups?: ReactNode
+  tuneBadge?: number
+  cost: ReactNode
   canSend: boolean
   hasContent: boolean
   onSubmit: () => void
   onClear: () => void
-  onSettingsClick?: () => void
-  onCollectionsClick?: () => void
-  seed?: number | undefined
-  onSeedChange?: (seed: number | undefined) => void
-  onPresetsManage?: () => void
   onQueueClick?: () => void
-  onCanvasClick?: () => void
 }
 
-const BACKGROUND_OPTIONS: { id: FalBackground; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Auto', hint: 'Das Modell entscheidet' },
-  { id: 'transparent', label: 'Transparent', hint: 'PNG mit echtem Alphakanal' },
-  { id: 'opaque', label: 'Deckend', hint: 'Immer ein gefüllter Hintergrund' },
-]
+/** The composer bar: size, count and send. Everything else is one drawer of at most a handful of choices. */
+export function ControlsRow({ mode, settings, effective, onChange, tuneGroups, tuneBadge = 0, cost, canSend, hasContent, onSubmit, onClear, onQueueClick }: ControlsRowProps) {
+  const fields = MODE_FIELDS[mode]
+  const defaultThinkingLevel = useSettingsStore((s) => s.defaultThinkingLevel)
+  const queuePending = useQueueStore((s) => s.items.filter((i) => i.status === 'pending' || i.status === 'active').length)
+  const vector = settings.result === 'vector'
 
-export function ControlsRow({
-  imageSize, onImageSizeChange, onSizeErrorChange, printFormat, onPrintFormatChange,
-  outputFormat, onOutputFormatChange, outputCompression, onOutputCompressionChange,
-  selectedModels,
-  onModelsChange,
-  aspectRatio,
-  onAspectRatioChange,
-  customRatio,
-  onCustomRatioChange,
-  resolution,
-  onResolutionChange,
-  imageCount,
-  onImageCountChange,
-  quality,
-  onQualityChange,
-  background,
-  onBackgroundChange,
-  inputFidelity,
-  onInputFidelityChange,
-  hasReferences,
-  canSend,
-  hasContent,
-  onSubmit,
-  onClear,
-  onSettingsClick,
-  onCollectionsClick,
-  seed,
-  onSeedChange,
-  onPresetsManage,
-  onQueueClick,
-  onCanvasClick,
-}: ControlsRowProps) {
-  // Every control below reflects what the selected model(s) actually accept.
-  const caps = getCombinedCapabilities(selectedModels)
-  const activePresetId = usePresetsStore((s) => s.activePresetId)
-  const queuePending = useQueueStore(
-    (s) => s.items.filter((i) => i.status === 'pending' || i.status === 'active').length
-  )
-
-  // The badge counts everything in the panel that deviates from its default —
-  // the bar stays readable without opening the panel.
-  const tuneBadge = [
-    aspectRatio !== '1:1',
-    resolution !== '1K' && caps.resolutions.length > 0,
-    !!caps.qualities && quality !== 'high',
-    caps.supportsBackground && background !== 'auto',
-    caps.supportsInputFidelity && !!hasReferences && inputFidelity !== 'high',
-    caps.supportsSeed && seed != null,
-    !!activePresetId,
+  const badge = tuneBadge + [
+    settings.result !== fields.defaultResult,
+    settings.thinkingLevel !== defaultThinkingLevel,
+    !vector && settings.webSearch,
+    !vector && settings.imageSearch,
+    settings.seed != null,
   ].filter(Boolean).length
 
-  const sizePresets = <>
-            {(!printFormat || printFormat === 'custom') && <TuneGroup label="Format">
-              <TuneRatioOptions
-                ratios={caps.aspectRatios}
-                value={aspectRatio}
-                onChange={(r) => onAspectRatioChange(r as AspectRatio)}
-                customRatio={customRatio}
-                onCustomRatioChange={onCustomRatioChange}
-              />
-            </TuneGroup>}
-
-            <TuneGroup label="Auflösung">
-              {caps.resolutions.length === 0 ? (
-                <TuneOption disabled title={caps.notes?.join('\n') || 'Dieses Modell hat eine feste Ausgabegröße'}>
-                  1K · fixiert
-                </TuneOption>
-              ) : (
-                caps.resolutions.map((res) => (
-                  <TuneOption
-                    key={res}
-                    selected={resolution === res}
-                    onClick={() => onResolutionChange(res as Resolution)}
-                  >
-                    {res}
-                  </TuneOption>
-                ))
-              )}
-
-            </TuneGroup>
-
-  </>
-
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-5 py-3">
-      <ModelSelector selectedModels={selectedModels} onChange={onModelsChange} />
-
-      <div className="w-px h-4 bg-border-dim/40 mx-0.5 shrink-0" />
-
-      <ImageCountSelector value={imageCount} onChange={onImageCountChange} max={caps.maxImagesPerRequest} />
-
-      <TuneMenu badge={tuneBadge} width={360} summary={imageSize ? `${imageSize.width} × ${imageSize.height}` : `${aspectRatio === 'custom' ? customRatio : aspectRatio} · ${caps.resolutions.length ? resolution : '1K'}`}>
-        {(close) => (
+    <>
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-4 pt-1">
+        {fields.format ? (
           <>
-            {printFormat && onPrintFormatChange && <TuneGroup label="Printformat"><PrintFormatSelect label="Printformat in Bildeinstellungen" format={printFormat} onChange={onPrintFormatChange} /></TuneGroup>}
-            {caps.supportsCustomImageSize && onImageSizeChange ? (
-              <PixelSizeControls key={printFormat} printMode={!!printFormat} imageSize={imageSize} onImageSizeChange={onImageSizeChange} onSizeErrorChange={onSizeErrorChange} ratio={aspectRatio === 'custom' ? customRatio : aspectRatio} resolution={resolution}>
-                {sizePresets}
-              </PixelSizeControls>
-            ) : sizePresets}
-            {caps.qualities && <TuneGroup label="Detailgrad">
-              {caps.qualities && onQualityChange && (
-                <>
-                  {caps.qualities.map((q) => (
-                    <TuneOption
-                      key={q}
-                      selected={quality === q}
-                      onClick={() => onQualityChange(q)}
-                      title="Qualitätsstufe · beeinflusst den Preis"
-                    >
-                      <span className="capitalize">{q}</span>
-                    </TuneOption>
-                  ))}
-                </>
-              )}
-            </TuneGroup>}
-            <OutputControls outputFormat={outputFormat} onOutputFormatChange={onOutputFormatChange} outputCompression={outputCompression} onOutputCompressionChange={onOutputCompressionChange} supportsCompression={caps.supportsOutputCompression} transparent={background === 'transparent'} />
-
-            {caps.supportsBackground && onBackgroundChange && (
-              <TuneGroup label="Hintergrund">
-                {BACKGROUND_OPTIONS.map((opt) => (
-                  <TuneOption
-                    key={opt.id}
-                    selected={background === opt.id}
-                    onClick={() => onBackgroundChange(opt.id)}
-                    title={opt.hint}
-                  >
-                    {opt.label}
-                  </TuneOption>
-                ))}
-              </TuneGroup>
-            )}
-
-            {caps.supportsInputFidelity && onInputFidelityChange && (
-              <TuneGroup label="Referenz">
-                <TuneOption
-                  selected={inputFidelity === 'high'}
-                  disabled={!hasReferences}
-                  onClick={() => onInputFidelityChange('high')}
-                  title={hasReferences ? 'Referenz wird detailgetreu übernommen' : 'Erst Referenzbilder anhängen'}
-                >
-                  Treu
-                </TuneOption>
-                <TuneOption
-                  selected={inputFidelity === 'low'}
-                  disabled={!hasReferences}
-                  onClick={() => onInputFidelityChange('low')}
-                  title={hasReferences ? 'Modell interpretiert die Referenz frei' : 'Erst Referenzbilder anhängen'}
-                >
-                  Frei
-                </TuneOption>
-              </TuneGroup>
-            )}
-
-            {(
-              <TuneGroup label="Stil & Seed">
-                <PresetSelector onManageClick={onPresetsManage} />
-                {caps.supportsSeed && onSeedChange && (
-                  <div className="flex items-center gap-1 h-7 px-2 rounded-lg bg-surface-4/60 border border-border-base">
-                    <Dices className={cn('w-3.5 h-3.5 shrink-0', seed != null ? 'text-accent-main' : 'text-text-muted')} />
-                    <input
-                      type="number"
-                      value={seed ?? ''}
-                      onChange={(e) => onSeedChange(e.target.value ? parseInt(e.target.value, 10) : undefined)}
-                      aria-label="Seed für reproduzierbare Ergebnisse"
-                      placeholder="Seed"
-                      className="w-16 bg-transparent text-[12px] text-text-primary outline-none placeholder:text-text-muted [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                    />
-                  </div>
-                )}
-              </TuneGroup>
-            )}
-
-            {(onCanvasClick || onQueueClick || onSettingsClick) && (
-              <TuneGroup label="Werkzeuge">
-                <div className="flex flex-col w-full -mx-0.5">
-                  {onCanvasClick && (
-                    <TuneRow icon={<Brush className="w-3.5 h-3.5" />} onClick={() => { onCanvasClick(); close() }}>
-                      Canvas — Skizze zeichnen
-                    </TuneRow>
-                  )}
-                  {onQueueClick && (
-                    <TuneRow
-                      icon={<ListOrdered className="w-3.5 h-3.5" />}
-                      onClick={() => { onQueueClick(); close() }}
-                      trailing={queuePending > 0 ? <span className="text-[12px] tabular-nums text-accent-main">{queuePending}</span> : undefined}
-                    >
-                      Warteschlange
-                    </TuneRow>
-                  )}
-                  {onSettingsClick && (
-                    <TuneRow icon={<Settings className="w-3.5 h-3.5" />} onClick={() => { onSettingsClick(); close() }}>
-                      Einstellungen
-                    </TuneRow>
-                  )}
-                </div>
-              </TuneGroup>
-            )}
+            <AspectRatioSelector value={effective.aspectRatio} onChange={(aspectRatio) => onChange({ aspectRatio })} />
+            <ResolutionSelector value={effective.resolution} onChange={(resolution) => onChange({ resolution })} />
           </>
+        ) : (
+          <div className="chip no-drag shrink-0 tabular-nums opacity-70" title="Format und Auflösung sind in diesem Modus fest. Export: 1920 × 1080 px.">
+            <Lock className="w-3 h-3" />{effective.aspectRatio} · {effective.resolution}
+          </div>
         )}
-      </TuneMenu>
+        <ImageCountSelector value={settings.imageCount} onChange={(imageCount) => onChange({ imageCount })} />
 
-      {onCollectionsClick && (
-        <button
-          onClick={onCollectionsClick}
-          className="no-drag shrink-0 flex items-center justify-center h-8 w-8 rounded-lg bg-surface-3 hover:bg-surface-4 border border-border-base text-text-secondary hover:text-text-primary transition-all text-[14px] font-semibold"
-          title="Sammlungen als Referenz (@)"
-        >
-          @
-        </button>
-      )}
-
-      {/* The queue surfaces in the bar only while it actually holds work. */}
-      {onQueueClick && queuePending > 0 && <QueueButton onClick={onQueueClick} />}
-
-      <div className="flex items-center gap-1 ml-auto shrink-0">
-        {hasContent && (
-          <button
-            onClick={onClear}
-            className="no-drag shrink-0 flex items-center justify-center w-8 h-8 rounded-lg text-text-muted hover:text-text-secondary hover:bg-surface-3 transition-all"
-            title="Prompt leeren"
-          >
-            <XCircle className="w-3.5 h-3.5" />
-          </button>
-        )}
-
-        <button
-          onClick={onSubmit}
-          disabled={!canSend}
-          className={cn(
-            'no-drag btn-interactive shrink-0 flex items-center justify-center h-10 rounded-lg px-4 gap-2 transition-colors',
-            canSend
-              ? 'bg-accent-main hover:bg-accent-bright text-[#171a11] px-4 gap-2'
-              : 'bg-surface-3 text-text-muted cursor-not-allowed px-4 gap-2'
+        <TuneMenu badge={badge}>
+          {() => (
+            <>
+              {tuneGroups}
+              <OutputGroup value={settings.result} onChange={(result) => onChange({ result })} transparency={fields.results.includes('transparent')} />
+              <ThinkingGroup value={settings.thinkingLevel} onChange={(thinkingLevel) => onChange({ thinkingLevel })} />
+              {!vector && <SearchGroup web={settings.webSearch} images={settings.imageSearch} onChange={onChange} />}
+              <TuneGroup label="Seed">
+                <input
+                  type="number" min={0} value={settings.seed ?? ''} placeholder="Zufällig" aria-label="Seed für reproduzierbare Ergebnisse"
+                  onChange={(event) => {
+                    const seed = Number.parseInt(event.target.value, 10)
+                    onChange({ seed: Number.isSafeInteger(seed) && seed >= 0 ? seed : undefined })
+                  }}
+                  className="field !w-36 !rounded-full !py-2 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+              </TuneGroup>
+            </>
           )}
-        >
-          <Send className="w-4 h-4" />
-          <span className="text-[13px] font-semibold">Generieren</span>
-        </button>
+        </TuneMenu>
+
+        {/* The queue surfaces in the bar only while it actually holds work. */}
+        {onQueueClick && queuePending > 0 && <QueueButton onClick={onQueueClick} />}
+
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {cost}
+          {hasContent && <button onClick={onClear} className="icon-btn no-drag shrink-0" title="Eingabe leeren" aria-label="Eingabe leeren"><X className="h-4 w-4" /></button>}
+          <button onClick={onSubmit} disabled={!canSend} className="send-btn no-drag shrink-0 !h-11 !px-5">
+            <ArrowUp className="h-[18px] w-[18px]" /><span>Generieren</span>
+          </button>
+        </div>
       </div>
-    </div>
+      <ResolutionNote resolution={effective.resolution} className="px-6 pb-3" />
+    </>
   )
 }

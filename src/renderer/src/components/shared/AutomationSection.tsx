@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, RefreshCw, Plug } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import type { AutomationStatus } from '../../../../shared/automation'
-import { cn } from '../../lib/utils'
+import { SheetSection, SwitchButton } from './sheet'
+import { logger } from '../../lib/logger'
 
 export function AutomationSection() {
   const [status, setStatus] = useState<AutomationStatus | null>(null)
@@ -9,6 +10,7 @@ export function AutomationSection() {
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [port, setPort] = useState('48765')
+  const [options, setOptions] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const mounted = useRef(true)
   const lastPort = useRef<number | null>(null)
@@ -53,85 +55,44 @@ export function AutomationSection() {
       await navigator.clipboard.writeText(status.setupPrompt)
       setCopied(true)
       setError('')
-    } catch {
+    } catch (cause) {
+      logger.warn('AutomationSection', 'Clipboard write failed', cause)
+      setOptions(true)
       setShowPrompt(true)
-      setError('Zwischenablage nicht verfügbar. Markiere und kopiere den Einrichtungstext unten.')
+      setError('Die Zwischenablage ist nicht verfügbar. Markiere und kopiere den Text unten.')
     }
   }
 
   const validPort = /^\d+$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535
-  const ready = status?.running && status.rendererReady
-  const buttonClass = 'rounded-lg px-3 py-2 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent-main disabled:opacity-40 disabled:cursor-not-allowed'
+  const ready = !!status?.running && status.rendererReady
+  const state = !status ? 'Lädt …' : busy ? 'Wird aktualisiert …' : ready ? 'Bereit, nur auf diesem Computer' : status.running ? 'Wartet auf das Studio …' : status.enabled ? 'Nicht verfügbar' : 'Aus'
 
   return (
-    <section aria-labelledby="automation-heading" className="border-t border-border-base pt-5 space-y-3">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h3 id="automation-heading" className="flex items-center gap-2 text-[13px] font-semibold text-text-primary">
-            <Plug className="w-4 h-4 text-accent-main" /> KI-Verbindung
-          </h3>
-          <p className="text-[12px] text-text-secondary leading-relaxed mt-1.5">
-            Verbinde Codex, Claude Code und andere KI-Werkzeuge mit ImageStudio auf diesem Computer.
-          </p>
-        </div>
-        <button
-          type="button" role="switch" aria-checked={status?.enabled ?? false} aria-label="Lokale KI-Verbindung aktivieren"
-          disabled={busy || !status}
-          onClick={() => update(() => window.api.configureAutomation({ enabled: !status?.enabled }))}
-          className={cn('relative w-10 h-[22px] rounded-full shrink-0 focus-visible:outline-2 focus-visible:outline-accent-main disabled:opacity-40', status?.enabled ? 'bg-accent-main' : 'bg-surface-4 border border-border-base')}
-        >
-          <span className={cn('absolute top-[3px] w-4 h-4 rounded-full bg-white', status?.enabled ? 'left-[22px]' : 'left-[3px]')} />
-        </button>
-      </div>
-
-      <p role="status" className="flex items-center gap-2 text-[12px] text-text-secondary">
-        <span className={cn('w-1.5 h-1.5 rounded-full', ready ? 'bg-success' : status?.error ? 'bg-danger' : 'bg-text-secondary')} />
-        {!status ? 'Verbindung wird geladen…' : busy ? 'Verbindung wird aktualisiert…' : ready ? 'Bereit · nur lokaler Zugriff' : status.running ? 'Wartet auf das Studio…' : status.enabled ? 'Verbindung nicht verfügbar' : 'Aus'}
+    <SheetSection title="KI-Verbindung" id="automation-heading" aside={<SwitchButton label="Lokale KI-Verbindung aktivieren" checked={status?.enabled ?? false} disabled={busy || !status}
+      onChange={enabled => update(() => window.api.configureAutomation({ enabled }))} />}>
+      <p role="status" className="text-[14px] text-text-secondary" title={status?.enabled ? status.url : 'Verbindet Codex, Claude Code und andere KI-Werkzeuge mit ImageStudio auf diesem Computer.'}>
+        {state}{status?.enabled && ' · Verbundene Werkzeuge können kostenpflichtig Bilder erstellen und deinen Schlüssel abrufen.'}
       </p>
 
-      {status?.enabled && <>
-        <p className="text-[12px] text-text-secondary leading-relaxed">
-          Verbundene Werkzeuge können kostenpflichtige Bilder und Videos erstellen, die Mediathek bearbeiten und deinen API-Schlüssel ausdrücklich abrufen.
-          Änderungen erscheinen direkt im Studio.
-        </p>
-        <code className="block text-[12px] text-text-secondary break-all select-text">{status.url}</code>
-        <button type="button" onClick={copyPrompt} disabled={!ready || busy}
-          className={cn(buttonClass, 'w-full flex justify-center items-center gap-2 bg-accent-main text-surface-0 hover:bg-accent-bright')}>
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          {copied ? 'Einrichtung kopiert' : 'Einrichtung kopieren'}
+      {status?.enabled && <div className="flex flex-wrap items-center gap-2 animate-fade-up">
+        <button type="button" className="btn-quiet" onClick={copyPrompt} disabled={!ready || busy} title="Füge den Text in dein KI-Werkzeug ein und lasse ImageStudio geöffnet. Manche Werkzeuge brauchen danach einen Neustart.">
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{copied ? 'Einrichtung kopiert' : 'Einrichtung kopieren'}
         </button>
-        <p className="text-[12px] text-text-secondary leading-relaxed">
-          Füge den Text in dein KI-Werkzeug ein und lasse ImageStudio geöffnet.
-          Manche Werkzeuge benötigen einen Neustart, um MCP zu laden. Der Text enthält auch den direkten Zugriff.
-        </p>
-        <button type="button" onClick={() => setShowPrompt(!showPrompt)} aria-expanded={showPrompt}
-          className="text-[12px] text-accent-main hover:underline focus-visible:outline-2 focus-visible:outline-accent-main">
-          {showPrompt ? 'Einrichtung verbergen' : 'Einrichtung anzeigen'}
-        </button>
-        {showPrompt && <textarea aria-label="Einrichtung der KI-Verbindung" readOnly value={status.setupPrompt}
-          className="w-full h-48 resize-y rounded-lg bg-surface-2 border border-border-base p-3 text-[12px] leading-relaxed text-text-primary font-mono select-text focus:outline-accent-main" />}
-      </>}
+        <button type="button" className="btn-quiet" aria-expanded={options} onClick={() => setOptions(!options)}>Port und Token</button>
+      </div>}
 
-      <details className="text-[12px] text-text-secondary">
-        <summary className="cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-accent-main">Verbindungsoptionen</summary>
-        <div className="space-y-3 pt-3">
-          <div className="flex items-center gap-2">
-            <label htmlFor="automation-port" className="shrink-0">Lokaler Port</label>
-            <input id="automation-port" inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value)}
-              className="w-24 min-w-0 rounded-lg bg-surface-2 border border-border-base px-2 py-2 text-text-primary focus:outline-accent-main" />
-            <button type="button" disabled={busy || !status || !validPort || Number(port) === status.port}
-              onClick={() => update(() => window.api.configureAutomation({ port: Number(port) }))}
-              className={cn(buttonClass, 'hover:bg-surface-3 text-text-primary')}>Übernehmen</button>
-          </div>
-          {!validPort && <p className="text-danger">Verwende einen Port zwischen 1024 und 65535.</p>}
-          <button type="button" disabled={busy || !status} onClick={() => update(() => window.api.rotateAutomationToken())}
-            className={cn(buttonClass, 'flex items-center gap-2 bg-surface-3 text-text-primary hover:bg-surface-4')}>
-            <RefreshCw className="w-3.5 h-3.5" /> Verbindungstoken erneuern
-          </button>
-          <p className="leading-relaxed">Erneuern trennt bestehende Verbindungen. Kopiere nach einer Änderung von Port oder Token einen neuen Einrichtungstext. Änderungen gelten sofort.</p>
+      {status?.enabled && options && <div className="flex flex-col gap-3 animate-fade-up">
+        <div className="flex flex-wrap items-center gap-2">
+          <input id="automation-port" aria-label="Lokaler Port" title="Lokaler Port, 1024 bis 65535" inputMode="numeric" value={port} onChange={event => setPort(event.target.value)} className="field !w-28 tabular-nums" />
+          <button type="button" className="btn-quiet" disabled={busy || !status || !validPort || Number(port) === status.port} onClick={() => update(() => window.api.configureAutomation({ port: Number(port) }))}>Port übernehmen</button>
+          <button type="button" className="btn-quiet" disabled={busy || !status} onClick={() => update(() => window.api.rotateAutomationToken())} title="Trennt bestehende Verbindungen. Kopiere danach die Einrichtung neu.">Token erneuern</button>
+          <button type="button" className="btn-quiet" aria-expanded={showPrompt} onClick={() => setShowPrompt(!showPrompt)}>Einrichtung {showPrompt ? 'verbergen' : 'anzeigen'}</button>
         </div>
-      </details>
-      {(error || status?.error) && <p role="alert" className="text-[12px] leading-relaxed text-danger break-words">{error || status?.error}</p>}
-    </section>
+        {!validPort && <p role="alert" className="notice">Der Port muss zwischen 1024 und 65535 liegen.</p>}
+        {showPrompt && <textarea aria-label="Einrichtung der KI-Verbindung" readOnly value={status.setupPrompt} className="field h-48 resize-y select-text font-mono !text-[12px] leading-relaxed" />}
+      </div>}
+
+      {(error || status?.error) && <p role="alert" className="notice break-words">{error || status?.error}</p>}
+    </SheetSection>
   )
 }

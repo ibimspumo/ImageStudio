@@ -1,39 +1,33 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { GptImageQuality, ThumbnailStyle, LogoStyle, FalBackground, FalInputFidelity } from '../types/api'
-
+import type { ThumbnailStyle, ThumbnailFollowUp, LogoStyle, ThinkingLevel } from '../types/api'
 import type { PrintFormat, PrintStyle } from '../../../shared/print-prompt'
+import type { ResultKind } from '../components/input/composer'
 
-export type DraftMode = 'image' | 'thumbnail' | 'logo' | 'print' | 'video' | 'canvas'
+export type DraftMode = 'image' | 'thumbnail' | 'logo' | 'print' | 'canvas'
+/** Every composer setting automation may change; identical to what the UI controls set. */
 export interface DraftPatch {
   prompt?: string
-  models?: string[]
   aspectRatio?: string
   resolution?: string
   imageCount?: number
-  quality?: GptImageQuality
+  thinkingLevel?: ThinkingLevel
+  result?: ResultKind
+  webSearch?: boolean
+  imageSearch?: boolean
+  /** Empty string clears the context. */
+  videoUrl?: string
+  pdfUrl?: string
   seed?: number
   clearSeed?: boolean
   thumbnailCompositing?: boolean
   thumbnailStyle?: ThumbnailStyle
+  thumbnailFollowUp?: ThumbnailFollowUp
   printFormat?: PrintFormat
   printStyle?: PrintStyle
   printMetaPrompt?: string
   logoStyle?: LogoStyle
-  background?: FalBackground
-  inputFidelity?: FalInputFidelity
-  imageSize?: { width: number; height: number }
-  clearImageSize?: boolean
-  outputFormat?: 'png' | 'jpeg' | 'webp'
-  outputCompression?: number
-  clearOutputCompression?: boolean
   references?: string[]
   collectionIds?: string[]
-  model?: string
-  duration?: number
-  generateAudio?: boolean
-  cameraFixed?: boolean
-  startFrame?: string
-  clearStartFrame?: boolean
 }
 export interface LiveDraft {
   mode: DraftMode

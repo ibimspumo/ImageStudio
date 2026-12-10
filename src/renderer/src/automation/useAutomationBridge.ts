@@ -1,7 +1,6 @@
 import { startBillingSync } from '../lib/billing-sync'
 import { useEffect, useRef } from 'react'
 import { useImageGeneration } from '../hooks/useImageGeneration'
-import { useVideoGeneration } from '../hooks/useVideoGeneration'
 import { useGalleryStore } from '../stores/gallery-store'
 import { useQueueStore } from '../stores/queue-store'
 import { useSettingsStore } from '../stores/settings-store'
@@ -30,7 +29,7 @@ function startQueueRunner(context: AutomationContext): () => void {
     if (!useSettingsStore.getState().falApiKey) { current.pauseProcessing(); return }
     advancing = true
     try {
-      const ids = context.generate({ prompt: next.presetSuffix ? `${next.prompt}, ${next.presetSuffix}` : next.prompt, models: next.models, aspectRatio: next.aspectRatio, resolution: next.resolution, imageCount: next.imageCount, attachments: next.attachments, labeledAttachments: next.labeledAttachments, seed: next.seed, quality: next.quality ?? 'high', imageSize: next.imageSize, outputFormat: next.outputFormat, outputCompression: next.outputCompression, background: next.background })
+      const ids = context.generate({ prompt: next.presetSuffix ? `${next.prompt}, ${next.presetSuffix}` : next.prompt, aspectRatio: next.aspectRatio, resolution: next.resolution, imageCount: next.imageCount, attachments: next.attachments, labeledAttachments: next.labeledAttachments, seed: next.seed, thinkingLevel: next.thinkingLevel, output: next.output, background: next.background, webSearch: next.webSearch, imageSearch: next.imageSearch })
       if (!ids.length) throw new Error('No generation jobs were started')
       current.updateItem(next.id, { status: 'active', resultImageIds: ids })
     } catch (error) {
@@ -46,16 +45,15 @@ function startQueueRunner(context: AutomationContext): () => void {
 
 export function useAutomationBridge(ready: boolean, ui: Pick<AutomationContext, 'navigate' | 'getView'>): void {
   useEffect(() => { if (ready) return startBillingSync() }, [ready])
-  const { generate } = useImageGeneration()
-  const { generateVideo } = useVideoGeneration()
-  const live = useRef<AutomationContext>({ ...ui, generate, generateVideo })
-  live.current = { ...ui, generate, generateVideo }
+  const { generate, runTool } = useImageGeneration()
+  const live = useRef<AutomationContext>({ ...ui, generate, runTool })
+  live.current = { ...ui, generate, runTool }
   useEffect(() => {
     if (!ready) return
     const context: AutomationContext = {
       generate: options => live.current.generate(options),
-      generateVideo: options => live.current.generateVideo(options),
-      navigate: (target, id) => live.current.navigate(target, id),
+      runTool: prepared => live.current.runTool(prepared),
+      navigate: (target, id, tool) => live.current.navigate(target, id, tool),
       getView: () => live.current.getView(),
     }
     const registry = createAutomationTools(context)

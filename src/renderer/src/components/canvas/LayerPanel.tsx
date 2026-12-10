@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Eye, EyeOff, Trash2, Plus, GripVertical } from 'lucide-react'
+import { Eye, EyeOff, Trash2, Plus } from 'lucide-react'
 import { useCanvasStore } from '../../stores/canvas-store'
 import { cn } from '../../lib/utils'
 
@@ -46,83 +46,36 @@ export function LayerPanel() {
   const displayLayers = [...layers].reverse()
 
   return (
-    <div className="w-[200px] bg-surface-1 border-r border-border-dim flex flex-col shrink-0">
-      <div className="flex items-center justify-between px-3 py-2.5 border-b border-border-dim">
-        <span className="text-[12px] font-semibold text-text-muted">Ebenen</span>
-        <button
-          onClick={addLayer}
-          disabled={layers.length >= 8}
-          className="flex items-center justify-center w-6 h-6 rounded-md bg-surface-3 hover:bg-surface-4 border border-border-dim text-text-secondary hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-          title={layers.length >= 8 ? 'Maximal 8 Ebenen' : 'Ebene hinzufügen'}
-        >
-          <Plus className="w-3 h-3" />
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto py-1">
-        {displayLayers.map((layer) => {
-          const realIndex = layers.findIndex((l) => l.id === layer.id)
-          const isActive = layer.id === activeLayerId
-          const isDragging = dragIndex !== null && layers[dragIndex]?.id === layer.id
-          const isDropTarget = dropIndex !== null && layers[dropIndex]?.id === layer.id
-
-          return (
-            <div
-              key={layer.id}
-              draggable
-              onDragStart={() => handleDragStart(realIndex)}
-              onDragOver={(e) => handleDragOver(e, realIndex)}
-              onDrop={() => handleDrop(realIndex)}
-              onDragEnd={handleDragEnd}
-              onClick={() => setActiveLayer(layer.id)}
-              className={cn(
-                'flex items-center gap-1.5 px-2 py-1.5 mx-1 rounded-lg cursor-pointer transition-all',
-                isActive ? 'bg-accent-dim border border-accent-main/20' : 'border border-transparent hover:bg-surface-2',
-                isDragging && 'opacity-50',
-                isDropTarget && 'border-accent-main/40'
-              )}
-            >
-              <GripVertical className="w-3 h-3 text-text-muted/50 shrink-0 cursor-grab" />
-
-              <button
-                aria-label={layer.visible ? `Ebene ${layer.name} verbergen` : `Ebene ${layer.name} anzeigen`}
-                onClick={(e) => { e.stopPropagation(); toggleLayerVisibility(layer.id) }}
-                className="shrink-0 w-5 h-5 flex items-center justify-center text-text-muted hover:text-text-primary transition-colors"
-              >
-                {layer.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 opacity-50" />}
-              </button>
-
-              <span className={cn(
-                'flex-1 text-[12px] font-medium truncate',
-                isActive ? 'text-text-primary' : 'text-text-secondary'
-              )}>
-                {layer.name}
-              </span>
-
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={Math.round(layer.opacity * 100)}
-                onChange={(e) => { e.stopPropagation(); setLayerOpacity(layer.id, parseInt(e.target.value) / 100) }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-12 h-0.5 rounded-full appearance-none bg-surface-4 accent-accent-main cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-accent-main"
-                title={`Deckkraft: ${Math.round(layer.opacity * 100)}%`}
-              />
-
-              {layers.length > 1 && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); removeLayer(layer.id) }}
-                  className="shrink-0 w-5 h-5 flex items-center justify-center text-text-muted hover:text-danger transition-colors"
-                  title="Ebene löschen"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </div>
+    <aside aria-label="Ebenen" className="surface flex w-[220px] shrink-0 flex-col gap-1 self-start rounded-[24px] p-2 animate-slide-in">
+      {displayLayers.map((layer) => {
+        const realIndex = layers.findIndex((l) => l.id === layer.id)
+        const isActive = layer.id === activeLayerId
+        const isDragging = dragIndex !== null && layers[dragIndex]?.id === layer.id
+        const isDropTarget = dropIndex !== null && layers[dropIndex]?.id === layer.id
+        return (
+          <div
+            key={layer.id}
+            draggable
+            onDragStart={() => handleDragStart(realIndex)}
+            onDragOver={(e) => handleDragOver(e, realIndex)}
+            onDrop={() => handleDrop(realIndex)}
+            onDragEnd={handleDragEnd}
+            onClick={() => setActiveLayer(layer.id)}
+            title="Ziehen ordnet die Ebenen neu"
+            className={cn('panel-row !gap-1 !rounded-[18px] !p-1 !pr-2', (isActive || isDropTarget) && 'is-set', isDragging && 'opacity-50')}
+          >
+            <button type="button" className="icon-btn" aria-label={layer.visible ? `Ebene ${layer.name} verbergen` : `Ebene ${layer.name} anzeigen`} onClick={(e) => { e.stopPropagation(); toggleLayerVisibility(layer.id) }}>
+              {layer.visible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4 opacity-50" />}
+            </button>
+            <span className="min-w-0 flex-1 truncate text-[13px]">{layer.name}</span>
+            {/* Opacity and deletion concern the layer that is being worked on. */}
+            {isActive && <input type="range" min="0" max="100" aria-label={`Deckkraft von ${layer.name}`} title={`Deckkraft: ${Math.round(layer.opacity * 100)} %`} value={Math.round(layer.opacity * 100)}
+              onChange={(e) => setLayerOpacity(layer.id, parseInt(e.target.value) / 100)} onClick={(e) => e.stopPropagation()} className="w-14" />}
+            {isActive && layers.length > 1 && <button type="button" className="icon-btn" title="Ebene löschen" aria-label={`Ebene ${layer.name} löschen`} onClick={(e) => { e.stopPropagation(); removeLayer(layer.id) }}><Trash2 className="h-4 w-4" /></button>}
+          </div>
+        )
+      })}
+      <button type="button" className="option !justify-start gap-2" onClick={addLayer} disabled={layers.length >= 8} title={layers.length >= 8 ? 'Maximal 8 Ebenen' : 'Ebene hinzufügen'}><Plus className="h-4 w-4" />Ebene</button>
+    </aside>
   )
 }

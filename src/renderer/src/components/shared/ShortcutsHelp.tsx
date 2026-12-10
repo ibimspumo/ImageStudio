@@ -1,48 +1,26 @@
-import { X } from 'lucide-react'
+import { Modal } from './sheet'
 
 interface ShortcutsHelpProps {
   onClose: () => void
 }
 
-const SHORTCUTS = [
-  { keys: ['G'], description: 'Prompt öffnen' },
-  { keys: ['⌘', 'F'], description: 'Suche öffnen' },
-  { keys: ['S'], description: 'Favoritenfilter umschalten' },
-  { keys: ['?'], description: 'Tastenkürzel anzeigen' },
-  { keys: ['⌘', '↵'], description: 'Generierung starten' },
-  { keys: ['Esc'], description: 'Dialog schließen' },
-  { keys: ['←', '→'], description: 'Zwischen Medien wechseln' },
-  { keys: ['F'], description: 'Favorit umschalten (Detailansicht)' },
-  { keys: ['R'], description: 'Prompt übernehmen (Detailansicht)' },
-  { keys: ['E'], description: 'Bild exportieren (Detailansicht)' },
-  { keys: ['Delete'], description: 'Bild löschen (Detailansicht)' },
+const SHORTCUTS: { keys: string[]; description: string }[] = [
+  { keys: ['G'], description: 'Zum Prompt' },
+  { keys: ['⌘', '↵'], description: 'Generieren' },
+  { keys: ['⌘', 'F'], description: 'Suchen' },
+  { keys: ['S'], description: 'Nur Favoriten' },
+  { keys: ['⌘', 'P'], description: 'Projekte' },
+  { keys: ['Esc'], description: 'Schließen' },
 ]
 
 export function ShortcutsHelp({ onClose }: ShortcutsHelpProps) {
-  return (
-    <div className="absolute inset-0 z-[60] bg-black/70 flex items-center justify-center animate-overlay-in" onClick={onClose}>
-      <div className="bg-surface-2 border border-border-base rounded-2xl w-full max-w-md animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border-dim">
-          <h2 className="text-[15px] font-semibold text-text-primary">Tastenkürzel</h2>
-          <button onClick={onClose} className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-3 transition-colors">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="px-5 py-4 space-y-2">
-          {SHORTCUTS.map((s, i) => (
-            <div key={i} className="flex items-center justify-between py-1.5">
-              <span className="text-[13px] text-text-secondary">{s.description}</span>
-              <div className="flex items-center gap-1">
-                {s.keys.map((k, j) => (
-                  <kbd key={j} className="inline-flex items-center justify-center min-w-[24px] px-1.5 py-0.5 rounded-md bg-surface-3 text-text-muted border border-border-dim text-[12px] font-medium">
-                    {k}
-                  </kbd>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
+  return <Modal label="Tastenkürzel" onClose={onClose} className="!max-w-sm">
+    <h2 className="text-[22px] font-semibold tracking-tight">Tastenkürzel</h2>
+    <dl className="stagger flex flex-col gap-2.5">
+      {SHORTCUTS.map(shortcut => <div key={shortcut.description} className="flex items-center justify-between gap-6">
+        <dt className="text-[14px] text-text-secondary">{shortcut.description}</dt>
+        <dd className="flex gap-1">{shortcut.keys.map(key => <kbd key={key} className="kind-badge min-w-[26px] justify-center font-sans">{key}</kbd>)}</dd>
+      </div>)}
+    </dl>
+  </Modal>
 }

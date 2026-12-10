@@ -1,31 +1,26 @@
-import { buildPrintSystemPrompt, buildPrintArtworkPrompt, preparePrintFormat, DEFAULT_PRINT_FORMAT, DEFAULT_PRINT_STYLE } from '../../../shared/print-prompt'
 import { useCallback } from 'react'
-import { useGalleryStore } from '../stores/gallery-store'
+import { buildPrintSystemPrompt, buildPrintArtworkPrompt, preparePrintFormat, DEFAULT_PRINT_FORMAT, DEFAULT_PRINT_STYLE, type PrintFormat, type PrintStyle } from '../../../shared/print-prompt'
+import { THUMBNAIL_LAYER_PLAN, type ThumbnailFollowUp } from '../../../shared/thumbnail-prompt'
+import { estimateJobCost, normalizeJob, type GenerateJob, type ImageJob, type LabeledAttachment, type VectorJob } from '../../../shared/image-jobs'
+import { AVAILABLE_MODELS, NANO_BANANA_3, resolutionTierOf, type FalBackground, type OutputFormat, type ThinkingLevel } from '../../../shared/image-models'
+import { useGalleryStore, type Derivation, type GalleryImage } from '../stores/gallery-store'
 import { useSettingsStore } from '../stores/settings-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { logger } from '../lib/logger'
-import { getResolutionLabel } from '../lib/image-utils'
 import { prepareForStorage } from '../lib/anti-detection'
 import { readEditingImage } from '../lib/image-editing'
-import { inspectProcessingPixels } from '../lib/image-processing'
-import { normalizeImageProcessing, type ImageProcessingSpec, type ImageProcessingRequest } from '../../../shared/image-processing'
 import { packReferencesForModel } from '../lib/reference-packing'
-import {
-  getModel,
-  normalizeGptImageSize,
-  normalizeModelId,
-  DEFAULT_MODEL,
-  type FalBackground,
-  type FalInputFidelity,
-  type LabeledAttachment,
-} from '../types/api'
+import { prepareImageTool, type PreparedTool } from '../lib/image-tools'
 
+/** A prompt-driven request from the composer, the workbench or MCP. */
 export interface GenerateOptions {
   prompt: string
-  /** Dedicated processing uses the same jobs/storage; source bytes are read only at submission. */
-  imageProcessing?: ImageProcessingSpec
-  parentImageId?: string
-  apiPrompt?: string  // if different from prompt, send this to the API
+  /** Sent to the model instead of `prompt` when the app rewrites the brief. */
+  apiPrompt?: string
+  /** Rules from the app (thumbnail, logo, print), delivered as `system_prompt`. */
+  systemPrompt?: string
+  /** `vector` returns a layered SVG with editable text plus its flat preview. */
+  output?: 'image' | 'vector'
   aspectRatio: string
   resolution: string
   imageCount: number
@@ -33,98 +28,78 @@ export interface GenerateOptions {
   workspaceId?: string | null
   attachments?: string[]
   labeledAttachments?: LabeledAttachment[]
-  models: string[]
+  /** Binary PNG matching the first reference: white may change, black is kept. */
+  maskImage?: string
+  /** YouTube link, video URL or local file (15 MB) the model watches as context. */
+  videoUrl?: string
+  /** PDF URL or local file (15 MB) the model reads as context. */
+  pdfUrl?: string
   seed?: number
-  quality?: string
-  inpaintSourceId?: string  // links generated image to inpaint source
-  canvasSketchPath?: string // file path of canvas sketch for compare
-  /**
-   * Rules that come from the app rather than the user (thumbnail mode).
-   * Delivered as `system_prompt` where the model has that field, and prepended
-   * to the prompt where it does not (GPT Image 2).
-   */
-  systemPrompt?: string
-  /** Explicit pixel size, shared by the composer and MCP. */
-  imageSize?: { width: number; height: number }
-  /** Thumbnail mode metadata, stored on the image so it survives a reuse. */
+  thinkingLevel?: ThinkingLevel
+  webSearch?: boolean
+  imageSearch?: boolean
+  background?: FalBackground
+  outputFormat?: OutputFormat
+  parentImageId?: string
+  derivation?: Derivation
+  canvasSketchPath?: string
   projectId?: string
   thumbnailCompositing?: boolean
   thumbnailStyle?: string
   faceFidelity?: boolean
+  /** Runs on every finished image of this request; a second, separately billed job. */
+  followUp?: ThumbnailFollowUp
   /**
-   * Logo mode: `transparent` is the whole point of the mode. Only models with
-   * a `background` field see it — for the others the flag is dropped and the
-   * image is treated as opaque, so it never claims an alpha channel it lacks.
+   * An edit of existing print artwork: the result stays filed under Print, but
+   * the request keeps its own instruction instead of the print design rules.
    */
-  background?: FalBackground
-  /** File format fal.ai returns. Logo mode pins png; alpha needs it. */
-  outputFormat?: 'png' | 'jpeg' | 'webp'
-  outputCompression?: number
-  /** How literally the edit endpoint keeps the references it is given. */
-  inputFidelity?: FalInputFidelity
-  /** Logo mode metadata, stored on the image so it survives a reuse. */
+  editOf?: 'print'
   isPrint?: boolean
-  printFormat?: import('../../../shared/print-prompt').PrintFormat
-  printStyle?: import('../../../shared/print-prompt').PrintStyle
+  printFormat?: PrintFormat
+  printStyle?: PrintStyle
   printMetaPrompt?: string
   isLogo?: boolean
   logoStyle?: string
 }
 
-/**
- * Upload every base64 reference to fal.ai storage once, then swap the URLs in.
- *
- * fal.ai only accepts URLs for reference images, and the upload is content-hash
- * cached in the main process, so the same image shared across models or across
- * a multi-image batch is transferred exactly once.
- */
-async function uploadReferences(
-  groups: LabeledAttachment[]
-): Promise<LabeledAttachment[]> {
-  const unique = Array.from(
-    new Set(groups.flatMap((g) => g.images).filter((img) => img.startsWith('data:')))
-  )
-  if (unique.length === 0) return groups
-
-  const result = await window.api.uploadToUrls(unique)
-  if (!result.success) {
-    throw new Error(result.error || 'Failed to upload reference images to fal.ai')
+/** The provider job a composer request becomes. Previews and estimates use the same mapping. */
+export function promptJob(options: GenerateOptions, references?: LabeledAttachment[]): GenerateJob | VectorJob {
+  const shared = {
+    prompt: options.apiPrompt || options.prompt, systemPrompt: options.systemPrompt,
+    aspectRatio: options.aspectRatio, resolution: options.resolution, seed: options.seed,
+    thinkingLevel: options.thinkingLevel ?? useSettingsStore.getState().defaultThinkingLevel, references,
   }
-
-  const urlMap = new Map<string, string>()
-  unique.forEach((img, i) => urlMap.set(img, result.urls[i]))
-
-  return groups.map((g) => ({
-    label: g.label,
-    images: g.images.map((img) => urlMap.get(img) ?? img),
-  }))
+  if (options.output === 'vector') return { kind: 'vector', ...shared }
+  return { kind: 'generate', ...shared, background: options.background, outputFormat: options.outputFormat, webSearch: options.webSearch, imageSearch: options.imageSearch, maskImage: options.maskImage, videoUrl: options.videoUrl, pdfUrl: options.pdfUrl }
 }
 
-// Shared between the gallery Cancel button and MCP. A request contains one model's
-// images; cancelling it affects every still-active image in that same batch.
-const activeImageRequests = new Map<string, { cancelled: boolean; submitted: boolean }>()
+/** The scrub decodes the whole image in a canvas; beyond this it would exhaust the renderer. */
+const MAX_SCRUB_PIXELS = 20_000_000
+
+// Shared between the gallery Cancel button and MCP. Cancelling a request
+// affects every still-active entry that belongs to it.
+const activeRequests = new Map<string, { cancelled: boolean; submitted: boolean }>()
 
 export async function cancelImageJob(id: string): Promise<{ requestId: string; affectedIds: string[]; cancellationRequested: boolean }> {
   const store = useGalleryStore.getState()
-  const image = store.images.find((item) => item.id === id)
+  const image = store.images.find(item => item.id === id)
   if (!image) throw new Error(`Image job not found: ${id}`)
-  if (image.type === 'video') throw new Error('Video cancellation is not supported by the current provider pipeline.')
-  if (!image.requestId) throw new Error('This job has no cancellable generation request.')
+  if (!image.requestId) throw new Error('This job has no cancellable request.')
   const requestId = image.requestId
-  const affectedIds = store.images.filter((item) => item.requestId === requestId && item.isLoading).map((item) => item.id)
+  const affectedIds = store.images.filter(item => item.requestId === requestId && item.isLoading).map(item => item.id)
   if (!affectedIds.length) return { requestId, affectedIds, cancellationRequested: false }
-  const active = activeImageRequests.get(requestId)
+  const active = activeRequests.get(requestId)
   if (!active) throw new Error('This request is no longer active in the current app session.')
   active.cancelled = true
   for (const imageId of affectedIds) {
     store.updateMetadata(imageId, { cancelRequested: true })
-    store.updateStatus(imageId, 'Cancellation requested…')
+    store.updateStatus(imageId, 'Abbruch angefordert …')
   }
   if (!active.submitted) {
     for (const imageId of affectedIds) store.failImage(imageId, 'Cancelled')
   } else {
     // Do not mark failed here: a completed response may already be in flight.
-    // The authoritative provider response determines which images were cancelled.
+    // The provider response decides which entries were cancelled.
     try {
       const result = await window.api.cancelImageGeneration(requestId)
       if (!result.success) throw new Error('Could not request cancellation; poll the job for its final status.')
@@ -132,7 +107,7 @@ export async function cancelImageJob(id: string): Promise<{ requestId: string; a
       active.cancelled = false
       for (const imageId of affectedIds) {
         store.updateMetadata(imageId, { cancelRequested: false })
-        store.updateStatus(imageId, 'Cancellation failed; generation continues…')
+        store.updateStatus(imageId, 'Abbruch fehlgeschlagen, der Auftrag läuft weiter …')
       }
       throw error
     }
@@ -140,284 +115,230 @@ export async function cancelImageJob(id: string): Promise<{ requestId: string; a
   return { requestId, affectedIds, cancellationRequested: true }
 }
 
-export function useImageGeneration() {
-  const { addPlaceholder, updateStatus, completeImage, failImage, updateResolution, updateMetadata } = useGalleryStore()
+const STATUS_TEXT: Record<string, string> = {
+  'Uploading…': 'Wird hochgeladen …',
+  'Queued…': 'In der Warteschlange …',
+  'Working…': 'Nano Banana 3 arbeitet …',
+  'Saving…': 'Wird gespeichert …',
+}
 
-  const generate = useCallback(
-    (inputOptions: GenerateOptions) => {
-      // Strings are immutable; copy only mutable containers, never every reference
-      // bitmap once per output. A batch keeps one snapshot until files are retained.
-      const options: GenerateOptions = {
-        ...inputOptions,
-        models: [...inputOptions.models],
-        attachments: inputOptions.attachments?.slice(),
-        labeledAttachments: inputOptions.labeledAttachments?.map(group => ({ ...group, images: [...group.images] })),
-        imageSize: inputOptions.imageSize ? { ...inputOptions.imageSize } : undefined,
-        imageProcessing: inputOptions.imageProcessing ? structuredClone(inputOptions.imageProcessing) : undefined,
-      }
-      const { falApiKey, antiDetection } = useSettingsStore.getState()
-      if (!falApiKey) return []
+interface RunPlan {
+  job: ImageJob
+  /** Independent requests; each fills `perRun` placeholders. */
+  runs: number
+  placeholderIds: string[]
+  requestId: string
+  /** Called with each finished gallery entry. */
+  onComplete?: (image: GalleryImage) => void
+  /** Flat generated images go through the storage post-processing; tool results never do. */
+  postProcess?: boolean
+}
 
-      const processing = options.imageProcessing ? normalizeImageProcessing(options.imageProcessing) : undefined
-      if (processing && (options.imageCount !== 1 || options.models.length !== 1 || options.models[0] !== processing.modelId || !options.attachments?.[0])) {
-        throw new Error('Image processing requires one source image and its dedicated processing model.')
-      }
-      const models = processing ? [processing.modelId] : [...new Set((options.models.length > 0 ? options.models : [DEFAULT_MODEL]).map(normalizeModelId))]
-      options.models = models
-      if (options.isPrint && !processing) {
-        const settings = useSettingsStore.getState()
-        options.printFormat ??= settings.defaultPrintFormat ?? DEFAULT_PRINT_FORMAT
-        options.printStyle ??= settings.defaultPrintStyle ?? DEFAULT_PRINT_STYLE
-        options.printMetaPrompt ??= settings.printPrompt ?? ''
-        Object.assign(options, preparePrintFormat(options.printFormat, models, options))
-        options.systemPrompt = buildPrintSystemPrompt({ format: options.printFormat, style: options.printStyle, hasReferences: !!(options.attachments?.length || options.labeledAttachments?.length), customMetaPrompt: options.printMetaPrompt })
-        options.apiPrompt = buildPrintArtworkPrompt(options.prompt)
-        options.outputFormat ??= 'png'
-      }
-      if (!processing) {
-        if (!Number.isInteger(options.imageCount) || options.imageCount < 1 || models.some(id => options.imageCount > getModel(id).maxImagesPerRequest)) throw new Error('Image count exceeds the selected model limits.')
-        if (options.imageSize) {
-          if (!options.thumbnailStyle && !options.isPrint && models.some(id => getModel(id).imageSizeMode !== 'pixels')) throw new Error('Custom pixel sizes require pixel-capable models only.')
-          options.imageSize = normalizeGptImageSize(options.imageSize)
-          if (!options.thumbnailStyle && !options.isPrint) options.aspectRatio = `${options.imageSize.width}:${options.imageSize.height}`
-        }
-        if (options.outputCompression !== undefined && (models.some(id => !getModel(id).supportsOutputCompression) || !['jpeg', 'webp'].includes(options.outputFormat ?? 'png') || !Number.isInteger(options.outputCompression) || options.outputCompression < 0 || options.outputCompression > 100)) throw new Error('Output compression requires JPEG or WebP, a supported model, and an integer from 0 to 100.')
-        if (options.background === 'transparent' && options.outputFormat === 'jpeg') throw new Error('JPEG cannot preserve transparency. Choose PNG or WebP.')
-      }
-      const activeWorkspaceId = options.workspaceId === undefined
-        ? useWorkspaceStore.getState().activeWorkspaceId ?? undefined
-        : options.workspaceId ?? undefined
+/** Sends one prepared job and settles its placeholders. Never throws. */
+async function runPlan(plan: RunPlan, apiKey: string, prepare?: () => Promise<ImageJob>): Promise<void> {
+  const store = useGalleryStore.getState()
+  const active = activeRequests.get(plan.requestId)!
+  const startTime = Date.now()
+  const perRun = plan.placeholderIds.length / plan.runs
+  const unsubscribe = window.api.onGenerateProgress(data => {
+    if (data.requestId !== plan.requestId || active.cancelled) return
+    for (const id of plan.placeholderIds.slice(data.index * perRun, (data.index + 1) * perRun)) {
+      if (data.falRequestId) store.updateMetadata(id, { falRequestId: data.falRequestId })
+      if (data.message) store.updateStatus(id, STATUS_TEXT[data.message] ?? data.message)
+    }
+  })
+  try {
+    const job = prepare ? await prepare() : plan.job
+    if (active.cancelled) return
+    active.submitted = true
+    const response = await window.api.runImageJob({ job, count: plan.runs, requestId: plan.requestId, apiKey })
+    if (!response.success) throw new Error(response.error || 'Der Auftrag ist fehlgeschlagen.')
+    const results = response.results ?? []
+    const durationMs = Date.now() - startTime
+    const template = useGalleryStore.getState().images.find(image => image.id === plan.placeholderIds[0])
 
-      // Create ALL placeholders upfront (across all models)
-      const modelPlaceholders: { model: string; ids: string[]; requestId: string }[] = []
-
-      for (const model of models) {
-        const ids: string[] = []
-        const requestId = crypto.randomUUID()
-        activeImageRequests.set(requestId, { cancelled: false, submitted: false })
-        // Transparency is a per-model capability: a model without a
-        // `background` field never gets one, so its result has no alpha and
-        // must not be marked as if it had.
-        const hasAlpha =
-          processing ? processing.hasAlpha : options.background === 'transparent' && getModel(model).supportsBackground
-        for (let i = 0; i < options.imageCount; i++) {
-          const id = addPlaceholder(options.prompt, options.aspectRatio, options.resolution, model, undefined, activeWorkspaceId, { parentImageId: options.parentImageId, ...(processing ? { width: processing.width, height: processing.height, mimeType: `image/${processing.outputFormat}`, estimatedCost: processing.estimatedCost } : {}), seed: options.seed, inpaintSourceId: options.inpaintSourceId, canvasSketchPath: options.canvasSketchPath, projectId: options.projectId, thumbnailStyle: options.thumbnailStyle, thumbnailCompositing: options.thumbnailCompositing, faceFidelity: options.faceFidelity, isLogo: options.isLogo, logoStyle: options.logoStyle, isPrint: options.isPrint, printFormat: options.printFormat, printStyle: options.printStyle, printMetaPrompt: options.printMetaPrompt, hasAlpha, requestId, generationOptions: { ...options, attachments: undefined, labeledAttachments: undefined }, costCurrency: 'USD', costSource: 'list-price-estimate' })
-          ids.push(id)
-        }
-        modelPlaceholders.push({ model, ids, requestId })
+    for (let index = 0; index < Math.max(results.length, plan.placeholderIds.length); index++) {
+      const item = results[index]
+      let id = plan.placeholderIds[index]
+      if (!item) {
+        // The model returned fewer files than announced (fewer layers or cutouts).
+        store.dropPlaceholder(id)
+        continue
       }
-
-      const batchUpdateStatus = (ids: string[], text: string | undefined) => {
-        for (const id of ids) updateStatus(id, text)
+      if (item.status !== 'complete' || !item.result) {
+        if (id) store.failImage(id, item.error || 'Kein Bild erhalten')
+        continue
       }
-
-      // Retain the batch once before submission; gallery metadata always contains
-      // file references, including while other completed jobs are being saved.
-      const retained = (async () => {
-        const result = await window.api.retainGenerationReferences({
-          attachments: options.attachments,
-          labeledAttachments: options.labeledAttachments,
+      // More files than announced still belong in the gallery.
+      if (!id && template) {
+        const { id: _templateId, ...shared } = template
+        id = store.addPlaceholder(template.prompt, template.aspectRatio, template.resolution, template.model, undefined, template.workspaceId, {
+          ...shared, filePath: '', isLoading: true, error: undefined, statusText: undefined,
+          derivation: template.derivation && { ...template.derivation, index },
         })
-        if (!result.success) throw new Error(result.error || 'Failed to retain reference images')
-        options.attachments = result.attachments
-        options.labeledAttachments = result.labeledAttachments
-        const generationOptions = { ...options }
-        const attachments = options.attachments ?? options.labeledAttachments?.flatMap(group => group.images)
-        for (const { ids } of modelPlaceholders) {
-          for (const id of ids) updateMetadata(id, { attachments, generationOptions })
-        }
-        const groups = options.labeledAttachments?.length
-          ? options.labeledAttachments
-          : (options.attachments ?? []).map((image, index) => ({ label: `Image ${index + 1}`, images: [image] }))
-        if (processing) return []
-        // Hydrate only this active batch, once, for packing/uploading. Paths from
-        // restored history are intentionally not sent to the remote provider.
-        const hydrated = new Map<string, string>()
-        for (const group of groups) {
-          for (const source of group.images) {
-            if (!hydrated.has(source)) hydrated.set(source, /^(data:|https?:)/.test(source) ? source : await readEditingImage(source))
-          }
-        }
-        return groups.map(group => ({ ...group, images: group.images.map(source => hydrated.get(source)!) }))
-      })()
-
-      // Each model runs independently — a slow or failing one must not hold up
-      // the others.
-      for (const { model, ids: placeholderIds, requestId } of modelPlaceholders) {
-        void (async () => {
-          const startTime = Date.now()
-          const modelSpec = processing ? undefined : getModel(model)
-          const active = activeImageRequests.get(requestId)!
-          const unsub = window.api.onGenerateProgress((data) => {
-            if (data.requestId !== requestId) return
-            const id = placeholderIds[data.index]
-            if (!id) return
-            if (data.falRequestId) updateMetadata(id, { falRequestId: data.falRequestId })
-            if (data.status === 'progress' && !active.cancelled) updateStatus(id, data.message)
-            if (data.result) updateMetadata(id, {
-              falRequestId: data.result.id,
-              generationRequest: data.result.generationRequest,
-              ...(data.result.seed !== undefined ? { seed: data.result.seed } : {}),
-            })
-          })
-
-          try {
-            let groups = await retained
-            if (active.cancelled) return
-            let imageProcessing: ImageProcessingRequest | undefined
-            if (processing && options.imageProcessing) {
-              batchUpdateStatus(placeholderIds, 'Originalbild wird geladen…')
-              const sourcePath = options.attachments![0]
-              imageProcessing = sourcePath.startsWith('data:')
-                ? { ...options.imageProcessing, sourceImage: await readEditingImage(sourcePath) }
-                : { ...options.imageProcessing, sourceFilePath: sourcePath }
-              if (active.cancelled) return
-            }
-
-            // Reference limits differ per model, so pack per model.
-            if (groups.length > 0 && modelSpec) {
-              batchUpdateStatus(placeholderIds, 'Preparing references...')
-              const packed = await packReferencesForModel(groups, modelSpec.maxReferenceImages)
-              if (active.cancelled) return
-              groups = packed.groups
-              if (packed.collapsed) {
-                logger.info(
-                  'useImageGeneration',
-                  `Packed references into ${groups.length} slots for ${modelSpec.name}` +
-                    (packed.dropped > 0 ? ` (${packed.dropped} images did not fit)` : '')
-                )
-              }
-
-              batchUpdateStatus(placeholderIds, 'Uploading references...')
-              groups = await uploadReferences(groups)
-              if (active.cancelled) return
-              batchUpdateStatus(placeholderIds, undefined)
-            }
-
-            const flatAttachments = groups.flatMap((g) => g.images)
-
-            // Only the Gemini endpoints have a system_prompt field. GPT Image 2
-            // gets the same rules prepended to the prompt instead — dropping
-            // them would silently produce a thumbnail without any of them.
-            const basePrompt = processing ? '' : options.apiPrompt || options.prompt
-            const useSystemField = modelSpec?.supportsSystemPrompt && !!options.systemPrompt
-            const promptText =
-              !processing && !useSystemField && options.systemPrompt
-                ? `${options.systemPrompt}\n\n---\n\n${basePrompt}`
-                : basePrompt
-
-            if (active.cancelled) return
-            active.submitted = true
-            const response = await window.api.generateImage({
-              prompt: promptText,
-              imageProcessing,
-              systemPrompt: useSystemField ? options.systemPrompt : undefined,
-              imageSize: modelSpec?.imageSizeMode === 'pixels' ? options.imageSize : undefined,
-              model,
-              apiKey: falApiKey,
-              aspectRatio: options.aspectRatio,
-              resolution: options.resolution,
-              count: options.imageCount,
-              requestId,
-              attachments: flatAttachments.length > 0 ? flatAttachments : undefined,
-              labeledAttachments: groups.length > 0 ? groups : undefined,
-              seed: options.seed,
-              quality: options.quality,
-              background: options.background,
-              outputFormat: options.outputFormat,
-              outputCompression: options.outputCompression,
-              inputFidelity: options.inputFidelity,
-            })
-
-            if (!response.success) {
-              for (const id of placeholderIds) failImage(id, response.error || 'Generation failed')
-              return
-            }
-
-            const durationMs = Date.now() - startTime
-            const results = response.results || []
-
-            for (let i = 0; i < placeholderIds.length; i++) {
-              const result = results[i]
-              if (result?.status === 'complete' && processing && result.result?.filePath) {
-                const saved = result.result
-                updateMetadata(placeholderIds[i], {
-                  falRequestId: saved.id, generationRequest: saved.generationRequest,
-                  width: saved.width, height: saved.height, hasAlpha: saved.hasAlpha, mimeType: saved.mimeType, previewPath: saved.previewPath,
-                })
-                if (saved.width && saved.height) updateResolution(placeholderIds[i], getResolutionLabel(saved.width, saved.height))
-                completeImage(placeholderIds[i], saved.filePath!, durationMs, saved.cost ?? processing.estimatedCost)
-              } else if (result?.status === 'complete' && result.result?.imageBase64) {
-                updateMetadata(placeholderIds[i], {
-                  falRequestId: result.result.id,
-                  generationRequest: result.result.generationRequest,
-                  ...(result.result.seed !== undefined ? { seed: result.result.seed } : {}),
-                })
-                updateStatus(placeholderIds[i], 'Saving image…')
-                try {
-                  // Strip the generator's pixel signature before the image ever
-                  // reaches disk, so gallery, export, copy and drag all hand out
-                  // the same processed file.
-                  // A transparent result stays PNG: the scrub's JPEG rounds
-                  // would flatten the alpha channel it was generated for.
-                  const sourcePixels = await inspectProcessingPixels(result.result.imageBase64).catch(() => undefined)
-                  const stored = await prepareForStorage(
-                    result.result.imageBase64,
-                    // Preserve exact provider bytes for sharp print typography and flat color edges.
-                    antiDetection && !options.isPrint,
-                    !!processing || (sourcePixels?.hasAlpha ?? options.background === 'transparent')
-                  )
-                  // Dedicated restoration stays lossless even with anti-detection enabled:
-                  // JPEG/resampling would undo detail restoration and destroy cutout edges.
-                  if (processing) {
-                    const actual = await inspectProcessingPixels(stored.dataUrl)
-                    updateMetadata(placeholderIds[i], { ...actual, mimeType: 'image/png' })
-                    updateResolution(placeholderIds[i], getResolutionLabel(actual.width, actual.height))
-                  }
-                  updateMetadata(placeholderIds[i], { ...sourcePixels, mimeType: /^data:([^;]+)/.exec(stored.dataUrl)?.[1] })
-                  const filename = `${placeholderIds[i]}.${stored.extension}`
-                  const saveResult = await window.api.saveImage(stored.dataUrl, filename)
-                  if (saveResult.success && saveResult.filePath) {
-                    completeImage(placeholderIds[i], saveResult.filePath, durationMs, result.result.cost ?? processing?.estimatedCost)
-
-                    // Detect actual resolution from saved image
-                    try {
-                      if (processing) continue
-                      const img = new window.Image()
-                      const id = placeholderIds[i]
-                      img.onload = () => {
-                        const actualRes = getResolutionLabel(img.naturalWidth, img.naturalHeight)
-                        if (actualRes !== options.resolution) {
-                          updateResolution(id, actualRes)
-                        }
-                      }
-                      img.src = `file://${encodeURI(saveResult.filePath)}`
-                    } catch { /* dimension detection is cosmetic */ }
-                  } else {
-                    failImage(placeholderIds[i], 'Failed to save image to disk')
-                  }
-                } catch (err) {
-                  logger.error('useImageGeneration', 'Failed to save image to disk', err)
-                  failImage(placeholderIds[i], 'Failed to save image to disk')
-                }
-              } else {
-                failImage(placeholderIds[i], result?.error || 'No image returned')
-              }
-            }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'Generation failed'
-            logger.error('useImageGeneration', `Generation failed for ${model}`, err)
-            for (const id of placeholderIds) failImage(id, active.cancelled ? 'Cancelled' : message)
-          } finally {
-            unsub()
-            activeImageRequests.delete(requestId)
-          }
-        })()
       }
-      return modelPlaceholders.flatMap(({ ids }) => ids)
-    },
-    [addPlaceholder, updateStatus, completeImage, failImage, updateResolution, updateMetadata]
-  )
+      if (!id) continue
+      const saved = item.result
+      let { filePath, mimeType, hasAlpha } = saved
+      if (plan.postProcess) ({ filePath, mimeType } = await postProcess(saved.filePath, id, saved))
+      store.updateMetadata(id, {
+        falRequestId: saved.id, generationRequest: saved.generationRequest,
+        width: saved.width, height: saved.height, hasAlpha, mimeType,
+        previewPath: saved.previewPath, svgPath: saved.svgPath,
+        description: saved.description, usage: saved.usage,
+        resolution: resolutionTierOf(saved.width, saved.height),
+        ...(saved.cost !== undefined ? { costSource: 'usage-list-price' as const } : {}),
+      })
+      const estimate = useGalleryStore.getState().images.find(image => image.id === id)?.estimatedCost
+      store.completeImage(id, filePath, durationMs, saved.cost ?? estimate)
+      const finished = useGalleryStore.getState().images.find(image => image.id === id)
+      if (finished) plan.onComplete?.(finished)
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Der Auftrag ist fehlgeschlagen.'
+    logger.error('useImageGeneration', `Job ${plan.job.kind} failed`, error)
+    for (const id of plan.placeholderIds) store.failImage(id, active.cancelled ? 'Cancelled' : message)
+  } finally {
+    unsubscribe()
+    activeRequests.delete(plan.requestId)
+  }
+}
 
-  return { generate, cancel: cancelImageJob }
+/**
+ * The optional storage post-processing of flat generated images. A failure
+ * keeps the provider file: a generation is never lost over post-processing.
+ */
+async function postProcess(filePath: string, id: string, info: { width: number; height: number; hasAlpha: boolean; mimeType: string }): Promise<{ filePath: string; mimeType: string }> {
+  if (info.width * info.height > MAX_SCRUB_PIXELS) return { filePath, mimeType: info.mimeType }
+  try {
+    const stored = await prepareForStorage(await readEditingImage(filePath), true, info.hasAlpha)
+    const saved = await window.api.saveImage(stored.dataUrl, `${id}.${stored.extension}`)
+    if (!saved.success || !saved.filePath) throw new Error(saved.error || 'Speichern fehlgeschlagen')
+    if (saved.filePath !== filePath) await window.api.deleteImage(filePath)
+    return { filePath: saved.filePath, mimeType: /^data:([^;]+)/.exec(stored.dataUrl)?.[1] ?? info.mimeType }
+  } catch (error) {
+    logger.warn('useImageGeneration', 'Post-processing failed; provider file kept', error)
+    return { filePath, mimeType: info.mimeType }
+  }
+}
+
+/** Starts a tool job on an existing image and returns its gallery entry ids. */
+export function runImageTool(prepared: PreparedTool): string[] {
+  const { falApiKey } = useSettingsStore.getState()
+  if (!falApiKey) return []
+  const store = useGalleryStore.getState()
+  const requestId = crypto.randomUUID()
+  activeRequests.set(requestId, { cancelled: false, submitted: false })
+  const placeholderIds = prepared.outputs.map((output, index) =>
+    store.addPlaceholder(output.title, prepared.aspectRatio, prepared.job.resolution!, NANO_BANANA_3, [prepared.source.filePath], prepared.source.workspaceId, {
+      ...prepared.inherited,
+      parentImageId: prepared.source.id,
+      derivation: { kind: output.kind, setId: requestId, index, label: output.label },
+      hasAlpha: output.hasAlpha,
+      requestId,
+      toolJob: prepared.job,
+      estimatedCost: prepared.estimatedCost / prepared.outputs.length,
+      cost: prepared.estimatedCost / prepared.outputs.length,
+      costCurrency: 'USD',
+      costSource: 'list-price-estimate',
+    })
+  )
+  void runPlan({ job: prepared.job, runs: 1, placeholderIds, requestId }, falApiKey)
+  return placeholderIds
+}
+
+export function useImageGeneration() {
+  const generate = useCallback((inputOptions: GenerateOptions): string[] => {
+    const settings = useSettingsStore.getState()
+    if (!settings.falApiKey) return []
+    const model = AVAILABLE_MODELS[0]
+    const options: GenerateOptions = {
+      ...inputOptions,
+      attachments: inputOptions.attachments?.slice(),
+      labeledAttachments: inputOptions.labeledAttachments?.map(group => ({ ...group, images: [...group.images] })),
+    }
+    const vector = options.output === 'vector'
+    const hasReferences = !!(options.attachments?.length || options.labeledAttachments?.length)
+    if (options.isPrint) {
+      options.printFormat ??= settings.defaultPrintFormat ?? DEFAULT_PRINT_FORMAT
+      options.printStyle ??= settings.defaultPrintStyle ?? DEFAULT_PRINT_STYLE
+      options.printMetaPrompt ??= settings.printPrompt ?? ''
+      Object.assign(options, preparePrintFormat(options.printFormat, options))
+      options.systemPrompt = buildPrintSystemPrompt({ format: options.printFormat, style: options.printStyle, hasReferences, customMetaPrompt: options.printMetaPrompt, vector })
+      options.apiPrompt = buildPrintArtworkPrompt(options.prompt)
+    }
+    if (!Number.isInteger(options.imageCount) || options.imageCount < 1 || options.imageCount > model.maxImagesPerRequest) {
+      throw new Error(`Die Anzahl muss zwischen 1 und ${model.maxImagesPerRequest} liegen.`)
+    }
+    if (vector && (options.maskImage || options.videoUrl || options.pdfUrl || options.background === 'transparent')) {
+      throw new Error('Vektorgrafiken unterstützen weder Maske noch Video-/PDF-Kontext oder transparenten Hintergrund.')
+    }
+
+    // Validated before anything is created, so an invalid request leaves no trace.
+    // Stand-ins for the references: they are validated and priced by count before their files are read.
+    const referenceCount = (options.labeledAttachments?.flatMap(group => group.images) ?? options.attachments ?? []).length
+    const standIns = referenceCount ? [{ label: 'references', images: Array.from({ length: Math.min(referenceCount, model.maxReferenceImages) }, () => '') }] : undefined
+    const job = normalizeJob(promptJob(options, standIns))
+    options.aspectRatio = job.aspectRatio
+    options.resolution = job.resolution
+
+    const workspaceId = options.workspaceId === undefined
+      ? useWorkspaceStore.getState().activeWorkspaceId ?? undefined
+      : options.workspaceId ?? undefined
+    const store = useGalleryStore.getState()
+    const requestId = crypto.randomUUID()
+    activeRequests.set(requestId, { cancelled: false, submitted: false })
+    const estimatedCost = estimateJobCost(job)
+    const placeholderIds = Array.from({ length: options.imageCount }, () =>
+      store.addPlaceholder(options.prompt, options.aspectRatio, options.resolution, NANO_BANANA_3, undefined, workspaceId, {
+        parentImageId: options.parentImageId,
+        derivation: options.derivation ?? (vector ? { kind: 'vector', setId: requestId, index: 0 } : undefined),
+        seed: options.seed, canvasSketchPath: options.canvasSketchPath, projectId: options.projectId,
+        thumbnailStyle: options.thumbnailStyle, thumbnailCompositing: options.thumbnailCompositing, faceFidelity: options.faceFidelity,
+        isLogo: options.isLogo, logoStyle: options.logoStyle,
+        isPrint: options.isPrint || options.editOf === 'print' || undefined, printFormat: options.printFormat, printStyle: options.printStyle, printMetaPrompt: options.printMetaPrompt,
+        hasAlpha: !vector && options.background === 'transparent',
+        requestId,
+        generationOptions: { ...options, attachments: undefined, labeledAttachments: undefined, maskImage: undefined },
+        estimatedCost, cost: estimatedCost, costCurrency: 'USD', costSource: 'list-price-estimate',
+      })
+    )
+
+    const prepare = async (): Promise<ImageJob> => {
+      // Retain the references once; gallery metadata only ever holds file paths.
+      const retained = await window.api.retainGenerationReferences({ attachments: options.attachments, labeledAttachments: options.labeledAttachments })
+      if (!retained.success) throw new Error(retained.error || 'Referenzbilder konnten nicht gesichert werden.')
+      options.attachments = retained.attachments
+      options.labeledAttachments = retained.labeledAttachments
+      const attachments = options.attachments ?? options.labeledAttachments?.flatMap(group => group.images)
+      for (const id of placeholderIds) store.updateMetadata(id, { attachments, generationOptions: { ...options, maskImage: undefined } })
+      let groups: LabeledAttachment[] = options.labeledAttachments?.length
+        ? options.labeledAttachments
+        : (options.attachments ?? []).map((image, index) => ({ label: `Image ${index + 1}`, images: [image] }))
+      const total = groups.reduce((sum, group) => sum + group.images.length, 0)
+      // Files go to the provider as they are; pixels are only needed here to merge surplus references into collages.
+      if (total <= model.maxReferenceImages) return { ...job, references: groups }
+      if (options.maskImage) throw new Error(`Mit Maske sind höchstens ${model.maxReferenceImages} Referenzbilder möglich.`)
+      for (const id of placeholderIds) store.updateStatus(id, 'Referenzen werden vorbereitet …')
+      const hydrated = new Map<string, string>()
+      for (const source of groups.flatMap(group => group.images)) {
+        if (!hydrated.has(source)) hydrated.set(source, /^(data:|https?:)/.test(source) ? source : await readEditingImage(source))
+      }
+      groups = groups.map(group => ({ ...group, images: group.images.map(source => hydrated.get(source)!) }))
+      return { ...job, references: (await packReferencesForModel(groups, model.maxReferenceImages)).groups }
+    }
+
+    const onComplete = options.followUp === 'layers'
+      ? (image: GalleryImage): void => {
+          void prepareImageTool(image, { kind: 'layers', layers: [...THUMBNAIL_LAYER_PLAN] })
+            .then(runImageTool)
+            .catch(error => logger.error('useImageGeneration', 'Follow-up layers could not start', error))
+        }
+      : undefined
+    const postProcess = !vector && settings.antiDetection && !options.isPrint && options.editOf !== 'print'
+    void runPlan({ job, runs: options.imageCount, placeholderIds, requestId, onComplete, postProcess }, settings.falApiKey, prepare)
+    return placeholderIds
+  }, [])
+
+  return { generate, runTool: runImageTool, cancel: cancelImageJob }
 }

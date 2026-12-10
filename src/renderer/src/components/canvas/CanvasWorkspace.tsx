@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react'
 import { useCanvasStore } from '../../stores/canvas-store'
 import { useSharedCanvasRenderer } from './CanvasRendererContext'
 
@@ -85,27 +85,9 @@ export function CanvasWorkspace() {
   const cursorSvg = `url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="${displayCursorSize}" height="${displayCursorSize}"><circle cx="${displayCursorSize/2}" cy="${displayCursorSize/2}" r="${displayCursorSize/2 - 1}" fill="${encodeURIComponent(cursorColor)}33" stroke="white" stroke-width="1"/></svg>') ${displayCursorSize/2} ${displayCursorSize/2}, crosshair`
 
   return (
-    <div
-      ref={containerRef}
-      className="flex-1 flex items-center justify-center p-6 min-h-0 relative overflow-hidden"
-    >
-      {/* Checkerboard background */}
-      <div
-        className="relative rounded-xl overflow-hidden shadow-lg"
-        style={{ width: displayW, height: displayH }}
-      >
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage: `linear-gradient(45deg, #1a1a1a 25%, transparent 25%),
-              linear-gradient(-45deg, #1a1a1a 25%, transparent 25%),
-              linear-gradient(45deg, transparent 75%, #1a1a1a 75%),
-              linear-gradient(-45deg, transparent 75%, #1a1a1a 75%)`,
-            backgroundSize: '16px 16px',
-            backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-            backgroundColor: '#222',
-          }}
-        />
+    <div ref={containerRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6">
+      {/* Dark squares rather than the usual light pair: a sketch is drawn in bright colours. */}
+      <div className="alpha-checker relative overflow-hidden rounded-[14px] shadow-[0_60px_130px_-40px_rgb(0_0_0/95%)] animate-scale-in" style={{ width: displayW, height: displayH, '--checker-a': 'var(--color-surface-3)', '--checker-b': 'var(--color-surface-2)' } as CSSProperties}>
         <canvas
           ref={displayCanvasRef}
           width={canvasWidth}
@@ -114,12 +96,8 @@ export function CanvasWorkspace() {
           onMouseMove={onMouseMove}
           onMouseUp={onMouseUp}
           onMouseLeave={onMouseUp}
-          className="absolute inset-0 rounded-xl"
-          style={{
-            width: displayW,
-            height: displayH,
-            cursor: cursorSvg,
-          }}
+          className="absolute inset-0"
+          style={{ width: displayW, height: displayH, cursor: cursorSvg }}
         />
       </div>
     </div>

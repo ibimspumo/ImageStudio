@@ -1,62 +1,54 @@
-// Regression for startup OOM with a 253+ MiB gallery; synthetic data only.
+// Startup with a gallery history of more than 253 MiB, which once exhausted the renderer. Synthetic data only.
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, open, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { _electron as electron } from 'playwright'
+import { open, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createProfile, sceneImage, startStudio } from './ui-harness.mjs'
 
-const temp = await mkdtemp(join(tmpdir(), 'imagestudio-large-history-'))
-const bootstrap = resolve('scripts/.large-history-test-launch.cjs')
-let app
+const ENTRIES = 260
+const profile = await createProfile()
+const picture = join(profile.images, 'history-fixture.png')
+await writeFile(picture, await sceneImage({ width: 640, height: 480, seed: 'history' }))
+// One megabyte of saved options per entry reproduces real history growth; it is no image, so nothing migrates it away.
+const ballast = 'A'.repeat(1024 * 1024)
+const file = await open(join(profile.history, 'gallery.json'), 'w')
+await file.write('[')
+for (let index = 0; index < ENTRIES; index++) {
+  await file.write((index ? ',' : '') + JSON.stringify({ id: `large-${index}`, filePath: picture, prompt: `History fixture ${index}`, model: 'fal-ai/nano-banana-2', aspectRatio: '4:3', resolution: '1K', width: 640, height: 480, timestamp: 1_700_000_000_000 + index, generationOptions: { attachments: [ballast] } }))
+}
+await file.write(']')
+await file.close()
+
+const studio = await startStudio({ profile, timeout: 90000 })
 try {
-  const history = join(temp, 'ImageStudio', 'history')
-  await mkdir(history, { recursive: true })
-  await writeFile(join(temp, 'imagestudio-settings.json'), JSON.stringify({ autoCheckUpdates: false }))
-  const png = join(temp, 'fixture.png')
-  await writeFile(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5l8AAAAASUVORK5CYII=', 'base64'))
-  const file = await open(join(history, 'gallery.json'), 'w')
-  await file.write('[')
-  // Many saved snapshots reproduce real history growth without giant test-runner IPC.
-  const snapshot = 'A'.repeat(1024 * 1024)
-  for (let i = 0; i < 260; i++) {
-    await file.write((i ? ',' : '') + JSON.stringify({ id: `large-${i}`, filePath: png, prompt: `History fixture ${i}`, model: 'fal-ai/nano-banana-2', aspectRatio: '1:1', resolution: '1K', width: 1, height: 1, timestamp: 1, generationOptions: { attachments: [snapshot] } }))
-  }
-  await file.write(']')
-  await file.close()
-  await writeFile(join(history, 'workspaces.json'), '[]')
-  await writeFile(bootstrap, "const {app}=require('electron'); app.setPath('userData',process.env.IMAGESTUDIO_TEST_PROFILE); require('../out/main/index.js');\n")
-  app = await electron.launch({ args: [bootstrap], env: { ...process.env, IMAGESTUDIO_TEST_PROFILE: temp }, timeout: 60000 })
-  const page = await app.firstWindow()
-  await page.waitForFunction(async () => (await window.api.getAutomationStatus()).rendererReady, { timeout: 60000 })
-  const result = await page.evaluate(async () => {
-    const loaded = await window.api.listHistory('gallery')
-    if (!loaded.success) throw new Error(loaded.error)
-    const images = JSON.parse(loaded.sessions[0].data)
-    const saved = await window.api.saveHistory('large-roundtrip', loaded.sessions[0].data)
-    if (!saved.success) throw new Error(saved.error)
-    const roundtrip = await window.api.listHistory('large-roundtrip')
-    return { count: images.length, size: loaded.sessions[0].data.length, equal: roundtrip.sessions[0].data === loaded.sessions[0].data }
+  const { page, call } = studio
+  await studio.step('a 260 MiB history loads, round-trips and shows in both interfaces', async () => {
+    const result = await page.evaluate(async () => {
+      const loaded = await window.api.listHistory('gallery')
+      if (!loaded.success) throw new Error(loaded.error)
+      const saved = await window.api.saveHistory('large-roundtrip', loaded.sessions[0].data)
+      if (!saved.success) throw new Error(saved.error)
+      const roundtrip = await window.api.listHistory('large-roundtrip')
+      return { count: JSON.parse(loaded.sessions[0].data).length, size: loaded.sessions[0].data.length, equal: roundtrip.sessions[0].data === loaded.sessions[0].data }
+    })
+    assert.equal(result.count, ENTRIES)
+    assert.ok(result.size > 253 * 1024 * 1024, `The history is ${Math.round(result.size / 1048576)} MiB`)
+    assert.equal(result.equal, true, 'A large history is saved and read back exactly')
+    assert.equal((await call('list_images', { limit: 1 })).total, ENTRIES)
+    assert.equal((await call('get_status')).totalImages, ENTRIES)
+    const newest = (await call('list_images', { limit: 1 })).images[0]
+    assert.deepEqual([newest.model, newest.attachmentCount], ['fal-ai/nano-banana-2', 0], 'Historical model ids stay readable')
+    await page.locator('[data-media-id="large-259"]').waitFor()
+    await studio.openFromMenu('library')
+    await page.locator('[data-media-id="large-259"]').waitFor()
+    assert.equal(await page.locator('[data-media-id]').count(), ENTRIES)
+    // The pictures can still be worked with.
+    await call('navigate', { target: 'workbench', id: 'large-0', tool: 'info' })
+    const more = studio.editor().getByRole('region', { name: 'Mehr', exact: true })
+    assert.match(await more.locator('[title^="Nano Banana 2"]').getAttribute('title'), /^Nano Banana 2/)
+    await call('navigate', { target: 'close_panels' })
+    assert.equal(await studio.mock.count(), 0)
   })
-  assert.equal(result.count, 260)
-  assert.ok(result.size > 253 * 1024 * 1024)
-  assert.equal(result.equal, true)
-  // Enable the real local interface on a disposable available port.
-  const { createServer } = await import('node:net')
-  const reservation = createServer()
-  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve))
-  const port = reservation.address().port
-  await new Promise(resolve => reservation.close(resolve))
-  const connection = await page.evaluate(port => window.api.configureAutomation({ enabled: true, port }), port)
-  const response = await fetch(`http://127.0.0.1:${port}/api/call`, { method: 'POST', headers: { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'list_images', arguments: { limit: 1 } }) })
-  const reply = await response.json()
-  assert.ok(!reply.isError, JSON.stringify(reply))
-  const listed = JSON.parse(reply.content.find(item => item.type === 'text').text)
-  assert.equal(listed.total, 260)
-  await page.locator('[data-studio-section="library"]').click()
-  await page.screenshot({ path: join(temp, 'large-history.png') })
   console.log('Large-history startup + 260 MiB exact save/read + live UI/MCP gallery: passed')
 } finally {
-  await app?.close()
-  await rm(bootstrap, { force: true })
-  await rm(temp, { recursive: true, force: true })
+  await studio.close()
 }

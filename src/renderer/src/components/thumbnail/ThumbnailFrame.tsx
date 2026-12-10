@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { cn } from '../../lib/utils'
 
 export interface FrameChecks {
@@ -20,6 +21,7 @@ interface ThumbnailFrameProps {
   watched?: boolean
   checks?: FrameChecks
   className?: string
+  style?: CSSProperties
   rounded?: string
 }
 
@@ -35,6 +37,7 @@ export function ThumbnailFrame({
   watched,
   checks,
   className,
+  style,
   rounded = 'rounded-[6px]',
 }: ThumbnailFrameProps) {
   const filters = [
@@ -43,7 +46,7 @@ export function ThumbnailFrame({
   ].filter(Boolean).join(' ')
 
   return (
-    <div className={cn('relative overflow-hidden bg-black aspect-video', rounded, className)}>
+    <div className={cn('relative overflow-hidden bg-black aspect-video', rounded, className)} style={style}>
       <img
         src={src}
         alt={alt}

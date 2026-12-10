@@ -13,9 +13,10 @@
  *   3. Scale back to the original dimensions and re-encode as JPEG, so the
  *      result has the exact size that was generated.
  *
- * Videos never pass through here — this is images and thumbnails only.
+ * Only flat generated images pass through here. Tool results, print artwork
+ * and vector files are stored exactly as the provider returned them.
  *
- * Images with a real alpha channel (logo mode) take the alternate route in
+ * Images with a real alpha channel take the alternate route in
  * `reencodePreservingAlpha` — see the note there for why the pipeline above
  * cannot run on them.
  */

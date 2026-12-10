@@ -1,7 +1,7 @@
 {
   "name": "imagestudio",
-  "version": "1.5.5",
-  "description": "AI Image Generation Studio",
+  "version": "1.6.0",
+  "description": "Image studio built on Nano Banana 3",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -10,7 +10,7 @@
     "build:win": "electron-vite build && electron-builder --win",
     "preview": "electron-vite preview",
     "postinstall": "electron-vite build",
-    "test:automation": "node --test tests/gallery-save-concurrency.test.mjs tests/generation-references.test.mjs tests/history-transport.test.mjs tests/automation-server.test.mjs tests/automation-renderer.test.mjs tests/generation-observability.test.mjs tests/settings-costs.test.mjs tests/export-result.test.mjs tests/fal-billing.test.mjs tests/image-processing.test.mjs tests/image-processing-files.test.mjs tests/gpt-image-25.test.mjs tests/print-design.test.mjs tests/settings-concurrency.test.mjs tests/print-transforms.test.mjs tests/reuse-references.test.mjs tests/thumbnail-compositing.test.mjs tests/updater.test.mjs tests/mac-update.test.mjs",
+    "test:automation": "node --test tests/image-models.test.mjs tests/image-jobs.test.mjs tests/fal-image.test.mjs tests/image-job-ipc.test.mjs tests/image-processing-files.test.mjs tests/prompt-builders.test.mjs tests/generation-observability.test.mjs tests/image-edits.test.mjs tests/depth-maps.test.mjs tests/gallery-history.test.mjs tests/gallery-save-concurrency.test.mjs tests/generation-references.test.mjs tests/history-transport.test.mjs tests/reuse-references.test.mjs tests/automation-server.test.mjs tests/automation-renderer.test.mjs tests/settings-costs.test.mjs tests/settings-concurrency.test.mjs tests/export-result.test.mjs tests/fal-billing.test.mjs tests/updater.test.mjs tests/mac-update.test.mjs",
     "test:automation:app": "npm run build && node scripts/test-automation-app.mjs",
     "test:ui:surfaces": "npm run build && node scripts/test-ui-surfaces.mjs"
   },
@@ -107,6 +107,7 @@
   },
   "dependencies": {
     "@fal-ai/client": "^1.9.5",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@tailwindcss/vite": "^4.2.2",
     "class-variance-authority": "^0.7.1",

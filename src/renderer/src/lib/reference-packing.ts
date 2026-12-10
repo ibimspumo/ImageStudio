@@ -1,9 +1,9 @@
 /**
- * Fitting reference images into what a model actually accepts.
+ * Fitting reference images into what the model actually accepts.
  *
- * Every fal.ai image model caps `image_urls` (14 for the Nano Banana family, 16
- * for GPT Image 2). When the user attaches more than that — usually via a large
- * `@collection` — the extra images are not dropped: the biggest groups are
+ * Nano Banana 3 caps `image_urls` at `maxReferenceImages`. When the user
+ * attaches more than that — usually via a large `@collection` — the extra
+ * images are not dropped: the biggest groups are
  * merged into numbered collages until the total fits. The collage labels keep
  * describing which originals went where, so the prompt can still refer to them.
  */

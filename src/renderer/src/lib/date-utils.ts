@@ -17,7 +17,7 @@ export function formatDate(timestamp: number): string {
       month: 'short',
       day: 'numeric',
     }) +
-    ' at ' +
+    ', ' +
     d.toLocaleTimeString(undefined, {
       hour: '2-digit',
       minute: '2-digit',

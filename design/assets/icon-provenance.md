@@ -1,18 +1,7 @@
-# ImageStudio Studio icon
+# ImageStudio icon
 
-Generated 2026-09-08 using the built-in image_gen tool (logo-brand), following the approved Studio concept: charcoal and lime. No ImageStudio provider call was used.
+Source: `render-icon.mjs` in this folder. It computes one frozen moment of the app's liquid colour field (the same domain-warped noise and inks as `src/renderer/src/components/shared/FluidField.tsx`) and lays a leaning sheet of frosted glass with a point of light on it: the picture on its own light, and the hotspot you click to change it.
 
-Original: `icon-studio-original.png` (1254 × 1254 RGBA). Production: `../../resources/icon.png` (1024 × 1024 RGBA, resized with macOS sips only). Both have real alpha transparency outside the rounded tile. `../../resources/icon.ico` contains Windows sizes 16–256. Previous icon retained as `icon-before-studio.png`.
+Run `node design/assets/render-icon.mjs` from the repository root. It writes `resources/icon.png` (1024 × 1024 RGBA) and `resources/icon.ico` (16–256 px); the app's top bar uses the same PNG. `ICON_SHEET=<file.png> node design/assets/render-icon.mjs` writes a contact sheet of other moments of the field to choose from; the chosen one is `MOMENT` in the script.
 
-The existing Electron window/dock and electron-builder macOS/Windows configuration already consume resources/icon.png. Electron-builder converts PNG for platform packaging; the ICO is supplied as an explicit packaging resource too.
-
-## Final generation prompt
-
-Use case: logo-brand
-Asset type: final production macOS and Windows application icon for ImageStudio, a professional AI image creation studio.
-Primary request: one beautifully designed, minimal, confident icon matching a charcoal and electric-lime creative software interface.
-Subject: a single bold abstract image-frame mark in pale electric lime (#d9f574), suggesting an open photographic frame and a simple image peak through clever negative space. The mark should feel distinctive, calm, geometrically disciplined, and readable at 32 pixels.
-Scene/backdrop: a dark charcoal (#111213) rounded-square app-icon tile, centered and front-facing with a slim transparent margin. True transparent RGBA background outside the rounded tile, including corners; do not draw a checkerboard.
-Style: polished restrained premium desktop icon, near-flat geometric design with at most subtle material shading on the charcoal tile. Crisp edges, optically centered symbol, generous internal breathing room. Large chunky simple mark, no thin detail.
-Composition: square 1024x1024 canvas, rounded square tile occupies about 88% of canvas, centered lime mark occupies roughly 60% of tile.
-Constraints: one icon only, no text, no letters, no mockup presentation, no multiple options, no scenery, no decorative sparkles, no stars, no rainbow gradient, no camera lens, no glossy glass, no complex 3D extrusions. Real alpha transparency around tile.
+Earlier artwork is kept as `icon-studio-original.png` and `icon-before-studio.png`.

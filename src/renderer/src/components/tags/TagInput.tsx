@@ -1,6 +1,5 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { X } from 'lucide-react'
-import { cn } from '../../lib/utils'
 
 interface TagInputProps {
   tags: string[]
@@ -8,91 +7,33 @@ interface TagInputProps {
   suggestions: string[]
 }
 
+/** Tags as tokens, with a field that suggests the ones already in use. */
 export function TagInput({ tags, onTagsChange, suggestions }: TagInputProps) {
   const [input, setInput] = useState('')
-  const [showSuggestions, setShowSuggestions] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const filtered = suggestions.filter(
-    (s) => s.toLowerCase().includes(input.toLowerCase()) && !tags.includes(s)
-  )
-
-  const addTag = (tag: string) => {
-    const trimmed = tag.trim().toLowerCase().replace(/[,\s]+/g, '-')
-    if (trimmed && !tags.includes(trimmed)) {
-      onTagsChange([...tags, trimmed])
-    }
+  const [focused, setFocused] = useState(false)
+  const query = input.trim().toLowerCase()
+  const matches = query ? suggestions.filter(suggestion => suggestion.toLowerCase().includes(query) && !tags.includes(suggestion)).slice(0, 6) : []
+  const add = (value: string): void => {
+    const tag = value.trim().toLowerCase().replace(/[,\s]+/g, '-')
+    if (tag && !tags.includes(tag)) onTagsChange([...tags, tag])
     setInput('')
-    setShowSuggestions(false)
   }
-
-  const removeTag = (tag: string) => {
-    onTagsChange(tags.filter((t) => t !== tag))
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault()
-      if (filtered.length > 0 && input) {
-        addTag(filtered[0])
-      } else if (input) {
-        addTag(input)
-      }
-    }
-    if (e.key === 'Backspace' && !input && tags.length > 0) {
-      removeTag(tags[tags.length - 1])
-    }
-    if (e.key === 'Escape') {
-      setShowSuggestions(false)
-      inputRef.current?.blur()
-    }
-  }
-
   return (
-    <div className="relative">
-      <div className="flex flex-wrap items-center gap-1.5 min-h-[32px]">
-        {tags.map((tag) => (
-          <span
-            key={tag}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-dim border border-accent-main/20 text-[11px] font-medium text-accent-main"
-          >
-            #{tag}
-            <button
-              onClick={() => removeTag(tag)}
-              className="p-0.5 rounded hover:bg-accent-main/20 transition-colors"
-            >
-              <X className="w-2.5 h-2.5" />
-            </button>
-          </span>
-        ))}
-        <input
-          ref={inputRef}
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value)
-            setShowSuggestions(true)
-          }}
-          onFocus={() => setShowSuggestions(true)}
-          onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-          onKeyDown={handleKeyDown}
-          placeholder={tags.length === 0 ? 'Add tags...' : '+'}
-          className="flex-1 min-w-[60px] bg-transparent text-[11px] text-text-primary outline-none placeholder:text-text-muted"
-        />
-      </div>
-
-      {showSuggestions && input && filtered.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-surface-3 border border-border-base rounded-lg shadow-[0_8px_30px_rgba(0,0,0,0.5)] p-1 z-30 max-h-[120px] overflow-y-auto">
-          {filtered.slice(0, 8).map((s) => (
-            <button
-              key={s}
-              onMouseDown={(e) => { e.preventDefault(); addTag(s) }}
-              className="w-full flex items-center px-2.5 py-1.5 rounded-md text-[11px] text-text-secondary hover:bg-surface-4 hover:text-text-primary transition-colors text-left"
-            >
-              #{s}
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="relative flex flex-wrap items-center gap-1.5">
+      {tags.map(tag => <span key={tag} className="token">#{tag}
+        <button type="button" aria-label={`Schlagwort ${tag} entfernen`} onClick={() => onTagsChange(tags.filter(item => item !== tag))}><X className="h-3 w-3" /></button>
+      </span>)}
+      <input aria-label="Schlagwort hinzufügen" value={input} placeholder={tags.length ? 'Weiteres …' : 'Schlagwort hinzufügen …'} className="field !w-auto min-w-[120px] flex-1 !rounded-full !px-3.5 !py-1.5 !text-[12.5px]"
+        onChange={event => setInput(event.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        onKeyDown={event => {
+          if ((event.key === 'Enter' || event.key === ',') && input) { event.preventDefault(); add(matches[0] ?? input) }
+          if (event.key === 'Backspace' && !input && tags.length) onTagsChange(tags.slice(0, -1))
+          if (event.key === 'Escape' && input) { event.stopPropagation(); setInput('') }
+        }} />
+      {focused && matches.length > 0 && <div className="popover animate-scale-in absolute inset-x-0 top-full z-30 mt-1.5 flex flex-wrap gap-1">
+        {/* Chosen on mouse-down, before the field loses focus and the list closes. */}
+        {matches.map(match => <button key={match} type="button" className="option is-chip" onMouseDown={event => { event.preventDefault(); add(match) }}>#{match}</button>)}
+      </div>}
     </div>
   )
 }

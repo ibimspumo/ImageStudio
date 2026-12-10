@@ -4,7 +4,6 @@ import { useCollectionsStore, type AssetCollection } from '../../stores/collecti
 import { MentionPopup, type MentionItem } from '../input/MentionPopup'
 import { compressImage } from '../../lib/image-utils'
 import { toDisplayUrl } from '../../stores/gallery-store'
-import { cn } from '../../lib/utils'
 
 /** A referenced collection in a color field */
 export interface CollectionMention {
@@ -141,12 +140,12 @@ export function ColorFieldEditor({ colorHex, placeholder, value, onChange, attac
     const chip = document.createElement('span')
     chip.contentEditable = 'false'
     chip.dataset.collectionId = collection.id
-    chip.className = 'inline-flex items-center gap-1 align-middle mx-0.5 px-1.5 py-0.5 rounded-md bg-accent-dim border border-accent-main/30 text-[12px] font-medium text-text-primary cursor-default select-none'
+    chip.className = 'prompt-mention prompt-mention--collection mx-0.5 cursor-default select-none'
     const thumbnail = collection.images[0] || ''
     if (thumbnail) {
       const image = document.createElement('img')
       image.src = toDisplayUrl(thumbnail)
-      image.className = 'w-4 h-4 rounded object-cover inline-block align-middle'
+      image.className = 'mr-1 inline-block h-4 w-4 rounded-full object-cover align-middle'
       chip.appendChild(image)
     }
     const label = document.createElement('span')
@@ -171,82 +170,37 @@ export function ColorFieldEditor({ colorHex, placeholder, value, onChange, attac
   }, [getTextContent, onChange, setCollectionMentions])
 
   return (
-    <div className="flex items-start gap-2 relative">
-      {colorHex && (
-        <div
-          className="w-6 h-6 rounded-md border border-white/20 shrink-0 mt-1.5 shadow-sm"
-          style={{ backgroundColor: colorHex }}
-          title={colorHex}
-        />
-      )}
-
-      <div className="flex-1 min-w-0">
-        <div className="bg-surface-3 border border-border-dim rounded-lg overflow-hidden focus-within:border-border-base transition-colors">
-          {collectionMentions.length > 0 && (
-            <div className="flex gap-1.5 px-2.5 pt-2 flex-wrap">
-              {collectionMentions.map((mention) => (
-                <button key={mention.collectionId} title="Sammlungsreferenz entfernen"
-                  className="text-[12px] rounded bg-accent-dim px-1.5 py-0.5 text-text-secondary"
-                  onClick={() => onCollectionsChange(collectionMentions.filter((item) => item.collectionId !== mention.collectionId))}>
-                  @{mention.name} ×
-                </button>
-              ))}
-            </div>
-          )}
-          {/* Attachment thumbnails */}
-          {attachments.length > 0 && (
-            <div className="flex gap-1.5 px-2.5 pt-2.5 flex-wrap">
-              {attachments.map((att, i) => (
-                <div key={i} className="relative w-10 h-10 rounded-md overflow-hidden group">
-                  <img src={att} className="w-full h-full object-cover" />
-                  <button
-                    onClick={() => removeAttachment(i)}
-                    className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-surface-0 text-text-muted flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-start gap-1.5 px-2.5 py-2">
-            <div
-              ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={handleInput}
-              onKeyDown={handleKeyDown}
-              data-placeholder={placeholder || 'Beschreibe diesen Farbbereich…'}
-              className={cn(
-                'flex-1 min-h-[28px] max-h-[60px] overflow-y-auto text-[13px] text-text-primary leading-relaxed outline-none',
-                'empty:before:content-[attr(data-placeholder)] empty:before:text-text-muted/50'
-              )}
-            />
-
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="shrink-0 w-6 h-6 rounded flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-4 transition-all"
-              title="Bild anhängen"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-          </div>
-
-          <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFileSelect} />
+    <div className="relative">
+      <div className="field flex flex-col gap-2 !px-3 !py-2.5 focus-within:bg-[var(--hover)]">
+        {(collectionMentions.length > 0 || attachments.length > 0) && <div className="flex flex-wrap items-center gap-1.5">
+          {collectionMentions.map((mention) => <span key={mention.collectionId} className="token">@{mention.name}
+            <button type="button" aria-label={`Sammlung ${mention.name} entfernen`} onClick={() => onCollectionsChange(collectionMentions.filter((item) => item.collectionId !== mention.collectionId))}><X className="h-3 w-3" /></button>
+          </span>)}
+          {attachments.map((attachment, index) => <span key={index} className="group/tile relative animate-scale-in">
+            <img src={attachment} alt="" className="h-10 w-10 rounded-[12px] object-cover" />
+            <button type="button" className="round-btn on-picture !absolute -right-1.5 -top-1.5 !h-5 !w-5 opacity-0 transition-opacity focus-visible:opacity-100 group-hover/tile:opacity-100" aria-label={`Bild ${index + 1} entfernen`} onClick={() => removeAttachment(index)}><X className="h-3 w-3" /></button>
+          </span>)}
+        </div>}
+        <div className="flex items-start gap-2">
+          {colorHex && <span className="mt-0.5 h-6 w-6 shrink-0 rounded-full shadow-[inset_0_0_0_1px_rgb(255_255_255/25%)]" style={{ backgroundColor: colorHex }} title={colorHex} />}
+          <div
+            ref={editorRef}
+            contentEditable
+            role="textbox"
+            aria-multiline="true"
+            aria-label={colorHex ? `Beschreibung für ${colorHex}` : 'Beschreibung der ganzen Szene'}
+            suppressContentEditableWarning
+            onInput={handleInput}
+            onKeyDown={handleKeyDown}
+            data-placeholder={placeholder}
+            className="prompt-editor max-h-[72px] min-h-[26px] flex-1 overflow-y-auto text-[13.5px] leading-relaxed"
+          />
+          <button type="button" className="icon-btn -my-0.5 -mr-1 shrink-0" onClick={() => fileInputRef.current?.click()} title="Bild anhängen" aria-label="Bild anhängen"><Plus className="h-4 w-4" /></button>
         </div>
+        <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFileSelect} />
       </div>
 
-      {/* MentionPopup rendered outside the overflow-hidden container */}
-      {showMentionPopup && mentionItems.length > 0 && (
-        <div className="absolute left-8 bottom-full mb-1 z-50">
-          <MentionPopup
-            items={mentionItems}
-            onSelectImage={() => {}}
-            onSelectCollection={insertCollectionMention}
-          />
-        </div>
-      )}
+      {showMentionPopup && mentionItems.length > 0 && <MentionPopup items={mentionItems} onSelectImage={() => {}} onSelectCollection={insertCollectionMention} />}
     </div>
   )
 }

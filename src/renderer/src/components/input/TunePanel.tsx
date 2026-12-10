@@ -1,86 +1,71 @@
-import { ComposerPopover } from './ComposerPopover'
+import { createPortal } from 'react-dom'
 import { useDismissOnEscape } from './useDismissOnEscape'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
+/** Shared timing of every selectable control in the composer. */
+export const TUNE_MOTION = 'duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
+
 /**
  * The one door to everything secondary in the prompt bar. The bar itself keeps
- * only the per-generation decisions (model, count, generate); every other
- * option lives in this panel, grouped, so a new model capability costs a row
- * in here instead of a button in the bar. The badge counts settings that
- * deviate from their defaults — the state stays readable without opening it.
+ * only the per-generation decisions (format, resolution, count, generate);
+ * every other option lives in this drawer, which opens inside the prompt card
+ * so the glass grows instead of a menu covering the wall. The badge counts
+ * settings that deviate from their defaults.
  */
 export function TuneMenu({
   badge,
-  width = 340,
-  summary,
   children,
 }: {
   badge: number
-  width?: number
-  summary?: string
-  /** Render prop — `close` lets tool rows shut the panel after acting. */
+  /** Render prop — `close` lets tool rows shut the drawer after acting. */
   children: (close: () => void) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const [drawer, setDrawer] = useState<HTMLElement | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
   useDismissOnEscape(open, () => setOpen(false))
   const close = () => setOpen(false)
+  // The drawer sits above the prompt text, outside this row; the card provides the slot.
+  useLayoutEffect(() => { setDrawer(button.current?.closest('.prompt-card')?.querySelector<HTMLElement>('[data-tune-slot]') ?? null) }, [])
 
   return (
     <div className="relative shrink-0">
       <button
+        ref={button}
         onClick={() => setOpen(!open)}
-        className={cn(
-          'no-drag flex items-center gap-1.5 h-9 px-3 rounded-lg border transition-all text-[12px] font-medium',
-          open
-            ? 'bg-surface-4 border-border-bright text-text-primary'
-            : badge > 0
-              ? 'bg-surface-3 border-accent-main/30 text-text-secondary hover:text-text-primary hover:bg-surface-4'
-              : 'bg-surface-3 border-border-base text-text-secondary hover:text-text-primary hover:bg-surface-4'
-        )}
+        className="chip no-drag"
         aria-expanded={open}
         title="Alle weiteren Einstellungen"
       >
-        <SlidersHorizontal
-          className={cn('w-3.5 h-3.5 transition-transform duration-200', open && 'rotate-90')}
-        />
-        <span>{summary || 'Optionen'}</span>
-        {badge > 0 && (
-          <span
-            key={badge}
-            className="animate-scale-in min-w-4 h-4 px-1 rounded-full bg-accent-main/25 text-accent-bright text-[12px] font-semibold flex items-center justify-center tabular-nums"
-          >
-            {badge}
-          </span>
-        )}
+        <SlidersHorizontal className={cn('w-3.5 h-3.5 transition-transform', TUNE_MOTION, open && 'rotate-90')} />
+        <span>Optionen</span>
+        {badge > 0 && <span key={badge} className="animate-scale-in min-w-4 h-4 px-1 rounded-full bg-white text-black text-[11px] font-semibold flex items-center justify-center tabular-nums">{badge}</span>}
       </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[79]" onClick={close} />
-          <ComposerPopover
-            className="bg-surface-3 border border-border-base rounded-xl shadow-sm p-2.5 animate-scale-in max-w-[min(92vw,480px)]"
-            style={{ width }}
-          >
-            {children(close)}
-          </ComposerPopover>
-        </>
+      {drawer && createPortal(
+        <div className="tune-drawer" data-open={open} inert={!open} role="region" aria-label="Alle weiteren Einstellungen">
+          <div><div className="tune-grid">{children(close)}</div></div>
+        </div>,
+        drawer,
       )}
     </div>
   )
 }
 
-/** A labelled group inside the panel — options wrap as chips. */
+/** One setting in the drawer: its name on the left, its choices on the right. */
 export function TuneGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="pt-2 first:pt-0 pb-2.5 last:pb-0 border-t border-border-dim first:border-t-0">
-      <div className="px-0.5 pb-1.5 text-[12px] font-medium text-text-muted">
-        {label}
-      </div>
-      <div className="flex flex-wrap items-center gap-1">{children}</div>
+    <div role="group" aria-label={label} className="tune-row">
+      <div className="tune-label">{label}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">{children}</div>
     </div>
   )
+}
+
+/** One quiet explanatory line under the options of a group. */
+export function TuneHint({ children }: { children: ReactNode }) {
+  return <p className="w-full px-0.5 pt-1 text-[12px] leading-snug text-text-muted">{children}</p>
 }
 
 /** One selectable chip inside a group. */
@@ -99,20 +84,64 @@ export function TuneOption({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       aria-pressed={selected}
       title={title}
       className={cn(
-        'flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition-all',
+        'option',
+        TUNE_MOTION,
         disabled
-          ? 'border-border-dim text-text-muted cursor-not-allowed'
+          ? 'opacity-40 cursor-not-allowed'
           : selected
-            ? 'bg-accent-dim border-accent-main/40 text-accent-main'
-            : 'bg-surface-4/60 border-border-base text-text-secondary hover:text-text-primary hover:bg-surface-4'
+            ? 'is-selected'
+            : 'is-chip'
       )}
     >
       {children}
+    </button>
+  )
+}
+
+/** The moving part of a switch; the surrounding control carries role and state. */
+export function SwitchTrack({ checked }: { checked: boolean }) {
+  return (
+    <span aria-hidden="true" className={cn('relative shrink-0 w-7 h-4 rounded-full transition-colors', TUNE_MOTION, checked ? 'bg-accent-main' : 'bg-white/15')}>
+      <span className={cn('absolute top-0.5 left-0.5 w-3 h-3 rounded-full transition-transform', TUNE_MOTION, checked ? 'translate-x-3 bg-black' : 'bg-text-secondary')} />
+    </span>
+  )
+}
+
+/** An on/off setting with its one-line explanation. */
+export function TuneSwitch({
+  checked,
+  onChange,
+  label,
+  hint,
+  trailing,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label: string
+  hint?: ReactNode
+  trailing?: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn('w-full flex items-start gap-3 px-3 py-2 rounded-2xl text-left hover:bg-white/[0.07] transition-colors', TUNE_MOTION)}
+    >
+      <span className="flex-1 min-w-0">
+        <span className="block text-[13px] font-medium text-text-primary">{label}</span>
+        {hint && <span className="block mt-0.5 text-[12px] leading-snug text-text-muted">{hint}</span>}
+      </span>
+      {trailing && <span className="shrink-0 text-[12px] tabular-nums text-text-secondary">{trailing}</span>}
+      <span className="pt-0.5"><SwitchTrack checked={checked} /></span>
     </button>
   )
 }
@@ -131,8 +160,9 @@ export function TuneRow({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-[13px] font-medium text-text-secondary hover:bg-surface-4 hover:text-text-primary transition-all text-left"
+      className={cn('w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-[13px] font-medium text-text-secondary hover:bg-white/[0.07] hover:text-text-primary transition-colors text-left', TUNE_MOTION)}
     >
       {icon && <span className="shrink-0 opacity-80 flex items-center">{icon}</span>}
       <span className="flex-1 min-w-0 truncate">{children}</span>
@@ -141,94 +171,7 @@ export function TuneRow({
   )
 }
 
-/**
- * Aspect-ratio chips plus a live custom `W:H` input — the same Format group
- * in the image bar and the video bar. Omit `onCustomRatioChange`
- * to drop the custom row (video models take fixed ratios only).
- */
-export function TuneRatioOptions({
-  ratios,
-  value,
-  onChange,
-  customRatio,
-  onCustomRatioChange,
-}: {
-  ratios: string[]
-  value: string
-  onChange: (ratio: string) => void
-  customRatio?: string
-  onCustomRatioChange?: (ratio: string) => void
-}) {
-  const [customW, setCustomW] = useState(customRatio?.split(':')[0] || '4')
-  const [customH, setCustomH] = useState(customRatio?.split(':')[1] || '3')
-  useEffect(() => {
-    const parts = (customRatio ?? '').split(':')
-    if (parts.length === 2) {
-      setCustomW(parts[0])
-      setCustomH(parts[1])
-    }
-  }, [customRatio])
-
-  const applyCustom = (w: string, h: string) => {
-    const wi = parseInt(w)
-    const hi = parseInt(h)
-    if (wi >= 1 && hi >= 1 && onCustomRatioChange) {
-      onCustomRatioChange(`${wi}:${hi}`)
-      onChange('custom')
-    }
-  }
-
-  const inputClass =
-    'w-9 h-7 rounded-md bg-surface-4 border border-border-base text-center text-[12px] text-text-primary outline-none focus:border-accent-main transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none'
-
-  return (
-    <>
-      {ratios.map((ratio) => (
-        <TuneOption key={ratio} selected={value === ratio} onClick={() => onChange(ratio)}>
-          {ratio !== 'auto' && <RatioBox ratio={ratio} active={value === ratio} />}
-          {ratio}
-        </TuneOption>
-      ))}
-      {onCustomRatioChange && (
-        <div
-          className="flex items-center gap-1.5 pl-1.5"
-          title="Eigenes Verhältnis — wird auf das nächste unterstützte gemappt"
-        >
-          <span className={cn('text-[12px] font-medium', value === 'custom' ? 'text-accent-main' : 'text-text-muted')}>
-            Eigenes
-          </span>
-          <input
-            type="number"
-            min="1"
-            max="32"
-            aria-label="Breite des Seitenverhältnisses"
-            value={customW}
-            onChange={(e) => {
-              setCustomW(e.target.value)
-              applyCustom(e.target.value, customH)
-            }}
-            className={inputClass}
-          />
-          <span className="text-[12px] text-text-muted">:</span>
-          <input
-            type="number"
-            min="1"
-            max="32"
-            aria-label="Höhe des Seitenverhältnisses"
-            value={customH}
-            onChange={(e) => {
-              setCustomH(e.target.value)
-              applyCustom(customW, e.target.value)
-            }}
-            className={inputClass}
-          />
-        </div>
-      )}
-    </>
-  )
-}
-
-/** Miniature aspect-ratio rectangle, same visual as the old selector. */
+/** Miniature rectangle in the proportions of an aspect ratio. */
 export function RatioBox({ ratio, size = 14, active }: { ratio: string; size?: number; active?: boolean }) {
   const [w, h] = ratio.split(':').map(Number)
   const maxDim = Math.max(w || 1, h || 1)
@@ -236,7 +179,8 @@ export function RatioBox({ ratio, size = 14, active }: { ratio: string; size?: n
     <div
       className={cn(
         'rounded-[3px] border-[1.5px] transition-colors shrink-0',
-        active ? 'border-accent-main bg-accent-main/15' : 'border-text-muted/50'
+        TUNE_MOTION,
+        active ? 'border-current bg-current/15' : 'border-current opacity-60'
       )}
       style={{
         width: Math.max(3, Math.round(((w || 1) / maxDim) * size)),

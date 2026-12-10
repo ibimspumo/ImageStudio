@@ -1,9 +1,9 @@
 /**
  * Reference-image upload via fal.ai storage.
  *
- * The fal.ai image endpoints only accept URLs, so every base64 reference has to
- * be uploaded first. Uploads are cached by content hash: the same image is sent
- * once no matter how many models or how many images of a batch reference it.
+ * The fal.ai image endpoints only accept URLs, so every base64 image has to be
+ * uploaded first. Uploads are cached by content hash: the same image is sent
+ * once no matter how many requests use it.
  *
  * fal CDN URLs are long-lived, but the cache is deliberately short so a stale
  * entry can never outlive the URL it points at.
@@ -91,22 +91,4 @@ export async function uploadImageToUrl(base64DataUrl: string, apiKey: string): P
 
   inFlight.set(key, upload)
   return upload
-}
-
-/**
- * Upload several images at once, preserving order.
- * Duplicates within the batch are uploaded once.
- */
-export async function uploadImagesToUrls(
-  images: string[],
-  apiKey: string
-): Promise<string[]> {
-  const unique = Array.from(new Set(images.filter((i) => i.startsWith('data:'))))
-  if (unique.length === 0) return images
-
-  const uploaded = await Promise.all(unique.map((img) => uploadImageToUrl(img, apiKey)))
-  const map = new Map<string, string>()
-  unique.forEach((img, i) => map.set(img, uploaded[i]))
-
-  return images.map((img) => map.get(img) ?? img)
 }

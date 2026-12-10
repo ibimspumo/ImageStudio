@@ -1,18 +1,13 @@
-import { BrandIcon } from './BrandIcon'
 import { useEffect, useRef, useState } from 'react'
-import { X, Eye, EyeOff, KeyRound, SlidersHorizontal, Plug, Monitor } from 'lucide-react'
+import { ArrowUpRight, Eye, EyeOff } from 'lucide-react'
+import { BrandIcon } from './BrandIcon'
+import { LiquidTabs } from './LiquidTabs'
+import { SheetPage, SheetSection, Toggle } from './sheet'
 import { useSettingsStore } from '../../stores/settings-store'
 import { UpdateSection } from './UpdateSection'
 import { AutomationSection } from './AutomationSection'
-import { cn } from '../../lib/utils'
-
-interface SettingsDialogProps { onClose: () => void; embedded?: boolean }
-const sections = [
-  { id: 'provider', label: 'Anbieter', icon: KeyRound },
-  { id: 'generation', label: 'Generierung & Export', icon: SlidersHorizontal },
-  { id: 'connection', label: 'KI-Verbindung', icon: Plug },
-  { id: 'app', label: 'App', icon: Monitor },
-] as const
+import { THINKING_LEVELS } from '../../types/api'
+import { THINKING_LABELS } from '../input/OutputControls'
 
 /** Follow external writes until this field has a local edit. Never expose credential values in conflicts. */
 function useSettingDraft<T>(live: T) {
@@ -34,63 +29,89 @@ function useSettingDraft<T>(live: T) {
   return [value, edit, conflict] as const
 }
 
-export function SettingsDialog({ onClose, embedded = false }: SettingsDialogProps) {
+/** A credential: hidden until asked for, never spell-checked or completed. */
+function KeyField({ id, label, value, onChange, placeholder, title, large }: { id: string; label: string; value: string; onChange: (value: string) => void; placeholder: string; title: string; large?: boolean }) {
+  const [shown, setShown] = useState(false)
+  return <div className="relative" title={title}>
+    <input id={id} aria-label={label} autoComplete="off" spellCheck={false} type={shown ? 'text' : 'password'} value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder}
+      className={`field select-text !pr-12 ${large ? '!rounded-[22px] !px-5 !py-4 !text-[16px]' : ''}`} />
+    <button type="button" className="icon-btn absolute right-2 top-1/2 -translate-y-1/2" aria-label={shown ? `${label} verbergen` : `${label} anzeigen`} onClick={() => setShown(!shown)}>
+      {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  </div>
+}
+
+export function SettingsDialog() {
   const settings = useSettingsStore()
-  const [section, setSection] = useState<string>('provider')
   const [localFalKey, setLocalFalKey, keyConflict] = useSettingDraft(settings.falApiKey)
   const [antiDetection, setAntiDetection, imageConflict] = useSettingDraft(settings.antiDetection)
   const [autoCheckUpdates, setAutoCheckUpdates, updateConflict] = useSettingDraft(settings.autoCheckUpdates)
+  const [thinkingLevel, setThinkingLevel, thinkingConflict] = useSettingDraft(settings.defaultThinkingLevel)
   const [localBillingKey, setLocalBillingKey, billingConflict] = useSettingDraft(settings.falBillingApiKey)
-  const [showBillingKey, setShowBillingKey] = useState(false)
-  const [showFalKey, setShowFalKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
-  const conflicts = [billingConflict && 'Abrechnungs-Schlüssel', keyConflict && 'API-Schlüssel', imageConflict && 'JPEG-Nachbearbeitung', updateConflict && 'Update-Suche'].filter(Boolean)
-  const dirty = localBillingKey.trim() !== settings.falBillingApiKey || localFalKey.trim() !== settings.falApiKey || antiDetection !== settings.antiDetection || autoCheckUpdates !== settings.autoCheckUpdates
+  const conflicts = [billingConflict && 'Admin-Schlüssel', keyConflict && 'Schlüssel', imageConflict && 'JPEG-Nachbearbeitung', thinkingConflict && 'Sorgfalt', updateConflict && 'Update-Suche'].filter(Boolean)
+  const dirty = localBillingKey.trim() !== settings.falBillingApiKey || localFalKey.trim() !== settings.falApiKey || antiDetection !== settings.antiDetection || thinkingLevel !== settings.defaultThinkingLevel || autoCheckUpdates !== settings.autoCheckUpdates
   const handleSave = async () => {
-    setBusy(true); setError(''); setSaved(false)
+    setBusy(true); setError('')
     try {
       if (localFalKey.trim() !== settings.falApiKey) await settings.setFalApiKey(localFalKey.trim())
       if (localBillingKey.trim() !== settings.falBillingApiKey) await settings.setSetting('falBillingApiKey', localBillingKey.trim())
       if (antiDetection !== settings.antiDetection) await settings.setSetting('antiDetection', antiDetection)
+      if (thinkingLevel !== settings.defaultThinkingLevel) await settings.setSetting('defaultThinkingLevel', thinkingLevel)
       if (autoCheckUpdates !== settings.autoCheckUpdates) await settings.setSetting('autoCheckUpdates', autoCheckUpdates)
-      setSaved(true)
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }
-  const reset = () => { setLocalBillingKey(settings.falBillingApiKey); setLocalFalKey(settings.falApiKey); setAntiDetection(settings.antiDetection); setAutoCheckUpdates(settings.autoCheckUpdates); setSaved(false) }
-  return (
-    <div className={embedded ? 'h-full min-h-0 flex flex-col' : 'absolute inset-0 z-50 bg-black/70 flex items-center justify-center animate-overlay-in'} onClick={embedded ? undefined : onClose}>
-      <div role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="Einstellungen" className={embedded ? 'flex flex-col h-full min-h-0' : 'bg-surface-1 border border-border-base rounded-2xl w-full max-w-4xl mx-5 max-h-[88vh] flex flex-col animate-scale-in'} onClick={e => e.stopPropagation()}>
-        <header className="flex items-center justify-between px-7 py-6 border-b border-border-dim">
-          <div><h2 className="text-2xl font-semibold text-text-primary">Einstellungen</h2><p className="text-[13px] text-text-secondary mt-1">Dein Studio. Deine Arbeitsweise.</p></div>
-          {!embedded && <button aria-label="Einstellungen schließen" onClick={onClose} className="p-2 rounded-lg hover:bg-surface-3 text-text-secondary"><X className="w-5 h-5" /></button>}
-        </header>
-        <div className="flex flex-1 min-h-0 flex-col sm:flex-row">
-          <nav aria-label="Einstellungskategorien" className="sm:w-56 shrink-0 p-4 flex sm:flex-col gap-1 overflow-x-auto border-b sm:border-b-0 sm:border-r border-border-dim">
-            {sections.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setSection(id)} aria-current={section === id ? 'page' : undefined} className={cn('flex items-center gap-3 rounded-lg px-3 py-3 text-[13px] text-left whitespace-nowrap transition-colors', section === id ? 'bg-accent-main/10 text-accent-main' : 'text-text-secondary hover:bg-surface-3 hover:text-text-primary')}><Icon className="w-4 h-4 shrink-0" />{label}</button>)}
-          </nav>
-          <div className="flex-1 overflow-y-auto p-7 space-y-6 min-h-[300px]">
-            {section === 'provider' && <section className="space-y-4">
-              <div><h3 className="text-lg font-semibold text-text-primary">fal.ai</h3><p className="text-[13px] leading-relaxed text-text-secondary mt-2">Verbindet dein Studio mit den Bild- und Videomodellen. Generierungen werden über dein fal.ai-Konto abgerechnet.</p></div>
-              <label htmlFor="fal-api-key" className="block text-[13px] font-medium text-text-primary">API-Schlüssel</label>
-              <div className="relative"><input id="fal-api-key" autoComplete="off" type={showFalKey ? 'text' : 'password'} value={localFalKey} onChange={e => setLocalFalKey(e.target.value)} placeholder="key-id:key-secret" className="w-full bg-surface-2 border border-border-base rounded-lg px-4 py-3 pr-12 text-[13px] text-text-primary outline-none focus:border-accent-main" /><button aria-label={showFalKey ? 'Schlüssel verbergen' : 'Schlüssel anzeigen'} type="button" onClick={() => setShowFalKey(!showFalKey)} className="absolute right-3 top-3 text-text-secondary">{showFalKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}</button></div>
-              <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer" className="inline-block text-[13px] text-accent-main hover:underline">API-Schlüssel bei fal.ai verwalten ↗</a>
-              <p className="text-[12px] leading-relaxed text-text-secondary">Ein leeres Feld entfernt den gespeicherten Schlüssel. Deine vorhandenen Medien bleiben verfügbar.</p>
-              <div className="pt-5 border-t border-border-dim space-y-3"><label htmlFor="fal-billing-key" className="block text-[13px] font-medium text-text-primary">Abrechnung · Admin-Schlüssel (optional)</label><p className="text-[12px] leading-relaxed text-text-secondary">Liest die tatsächlichen fal.ai-Kosten pro Auftrag inklusive Rabatten. fal.ai verlangt hierfür einen Admin-Schlüssel. Ohne separaten Schlüssel wird der API-Schlüssel oben verwendet; fehlende Berechtigungen werden in Aktivität angezeigt.</p><div className="relative"><input id="fal-billing-key" autoComplete="off" type={showBillingKey ? 'text' : 'password'} value={localBillingKey} onChange={e => setLocalBillingKey(e.target.value)} placeholder="Optionaler Admin-Schlüssel" className="w-full bg-surface-2 border border-border-base rounded-lg px-4 py-3 pr-12 text-[13px] text-text-primary outline-none focus:border-accent-main"/><button type="button" aria-label={showBillingKey ? 'Abrechnungs-Schlüssel verbergen' : 'Abrechnungs-Schlüssel anzeigen'} onClick={() => setShowBillingKey(!showBillingKey)} className="absolute right-3 top-3 text-text-secondary">{showBillingKey ? <EyeOff className="w-5 h-5"/> : <Eye className="w-5 h-5"/>}</button></div><p className="text-[12px] text-text-secondary">Wird nur für den lesenden Kostenabgleich verwendet. Leer speichern entfernt diesen Schlüssel.</p></div>
-            </section>}
-            {section === 'generation' && <section><h3 className="text-lg font-semibold text-text-primary mb-5">Bildverarbeitung</h3><label className="flex items-start justify-between gap-6 cursor-pointer"><span><span className="block text-[14px] font-medium text-text-primary">JPEG-Nachbearbeitung</span><span className="block text-[13px] leading-relaxed text-text-secondary mt-2">Generierte Bilder werden als JPEG neu kodiert und um 1 % neu abgetastet. Die Ausgabegröße bleibt gleich. Transparente Bilder und Videos sind ausgenommen.</span></span><input type="checkbox" checked={antiDetection} onChange={e => setAntiDetection(e.target.checked)} className="mt-1 w-4 h-4 accent-accent-main" /></label><p className="mt-6 text-[12px] text-text-secondary leading-relaxed">Modell, Format und Auflösung wählst du direkt beim Erstellen. Exportoptionen findest du beim jeweiligen Medium.</p></section>}
-            {section === 'connection' && <><AutomationSection /><p className="text-[12px] text-text-secondary">Änderungen an der KI-Verbindung gelten sofort.</p></>}
-            {section === 'app' && <><label className="flex items-start justify-between gap-6 cursor-pointer"><span><span className="block text-[14px] font-medium text-text-primary">Beim Start nach Updates suchen</span><span className="block text-[13px] text-text-secondary mt-2">Downloads starten erst, wenn du sie auswählst.</span></span><input type="checkbox" checked={autoCheckUpdates} onChange={e => setAutoCheckUpdates(e.target.checked)} className="mt-1 w-4 h-4 accent-accent-main" /></label><UpdateSection /><div className="pt-5 border-t border-border-dim"><div className="flex items-center gap-3"><BrandIcon className="w-12 h-12"/><h3 className="text-[14px] font-semibold text-text-primary">ImageStudio</h3></div><p className="mt-2 text-[13px] leading-relaxed text-text-secondary">Bilder und Videos erstellen, mit Referenzen verfeinern und in Projekten organisieren. Für macOS und Windows.</p><a className="inline-block mt-3 text-[12px] text-accent-main" href="https://github.com/ibimspumo/ImageStudio" target="_blank" rel="noreferrer">Open Source · MIT-Lizenz ↗</a></div></>}
+  const reset = () => { setLocalBillingKey(settings.falBillingApiKey); setLocalFalKey(settings.falApiKey); setAntiDetection(settings.antiDetection); setThinkingLevel(settings.defaultThinkingLevel); setAutoCheckUpdates(settings.autoCheckUpdates); setError('') }
+  // Without a key nothing else on this page matters yet, so the key is the page.
+  const needsKey = !settings.falApiKey
+  const keyField = <KeyField id="fal-api-key" label="Schlüssel" large={needsKey} value={localFalKey} onChange={setLocalFalKey} placeholder="key-id:key-secret"
+    title="Dein fal.ai-Schlüssel. Generierungen werden über dein fal.ai-Konto abgerechnet. Ein leeres Feld entfernt den gespeicherten Schlüssel." />
+  const keyLink = <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer" className="btn-quiet self-start">Schlüssel bei fal.ai holen<ArrowUpRight className="h-3.5 w-3.5" /></a>
+
+  return <div className="relative flex h-full min-h-0 flex-col">
+    <SheetPage title={needsKey ? 'Ein Schlüssel, dann geht es los.' : 'Einstellungen'} lead={needsKey} narrow>
+      <div className="stagger flex flex-col gap-12">
+        {needsKey
+          ? <section aria-label="fal.ai" className="-mt-2 flex flex-col gap-4">
+            <p className="text-[15px] text-text-secondary">Er verbindet dein Studio mit Nano Banana 3 auf fal.ai.</p>
+            {keyField}
+            {keyLink}
+          </section>
+          : <SheetSection title="fal.ai" id="settings-key" aside={keyLink}>
+            {keyField}
+            <KeyField id="fal-billing-key" label="Admin-Schlüssel" value={localBillingKey} onChange={setLocalBillingKey} placeholder="Admin-Schlüssel für abgerechnete Kosten (optional)"
+              title="Liest die tatsächlich abgerechneten Kosten je Auftrag. fal.ai verlangt dafür einen Admin-Schlüssel; ohne ihn wird der Schlüssel oben versucht. Wird nur lesend verwendet. Ein leeres Feld entfernt ihn." />
+          </SheetSection>}
+
+        <SheetSection title="Erstellen" id="settings-create">
+          <div className="flex min-h-[40px] flex-wrap items-center justify-between gap-x-6 gap-y-2" title="Womit neue Entwürfe starten. Gründlich hilft bei dichtem Text und feinen Details, braucht aber mehr Denk-Tokens. Lässt sich für jeden Auftrag ändern.">
+            <span className="text-[14px]">Sorgfalt</span>
+            <LiquidTabs label="Sorgfalt" value={thinkingLevel} onChange={setThinkingLevel} tabs={THINKING_LEVELS.map(level => ({ value: level, label: THINKING_LABELS[level] }))} />
           </div>
-        </div>
-        {conflicts.length > 0 && <p role="status" className="px-7 py-3 text-[12px] leading-relaxed text-text-secondary border-t border-border-dim">Extern geändert: {conflicts.join(', ')}. Dein Entwurf bleibt erhalten. Speichern übernimmt deinen Entwurf; Verwerfen lädt die aktuellen Werte.</p>}
-        <footer className="px-7 py-4 border-t border-border-dim flex items-center justify-between gap-4">
-          <p role="status" className={cn('text-[12px]', error ? 'text-danger' : 'text-text-secondary')}>{error || (dirty ? 'Ungespeicherte Änderungen' : saved ? 'Einstellungen gespeichert' : 'Alle Änderungen gespeichert')}</p>
-          <div className="flex gap-2 shrink-0"><button disabled={busy || !dirty} onClick={reset} className="px-4 py-2 rounded-lg text-[13px] text-text-secondary hover:bg-surface-3 disabled:opacity-40">Verwerfen</button><button disabled={busy || !dirty} onClick={handleSave} className="px-4 py-2 rounded-lg text-[13px] font-medium bg-accent-main text-surface-0 hover:bg-accent-bright disabled:opacity-40">{busy ? 'Speichert…' : 'Speichern'}</button></div>
-        </footer>
+          <Toggle label="JPEG-Nachbearbeitung" checked={antiDetection} onChange={setAntiDetection}
+            hint="Neue flache Bilder werden als JPEG neu kodiert und um 1 % neu abgetastet; die Größe bleibt gleich. Transparente Bilder, Ergebnisse aus dem Editor, Print-Designs und Vektorgrafiken bleiben unverändert." />
+        </SheetSection>
+
+        <AutomationSection />
+
+        <SheetSection title="App" id="settings-app" aside={<a className="btn-quiet" href="https://github.com/ibimspumo/ImageStudio" target="_blank" rel="noreferrer" title="Open Source unter MIT-Lizenz"><BrandIcon className="h-5 w-5" />Quellcode<ArrowUpRight className="h-3.5 w-3.5" /></a>}>
+          <Toggle label="Beim Start nach Updates suchen" checked={autoCheckUpdates} onChange={setAutoCheckUpdates} hint="Downloads starten erst, wenn du sie auswählst." />
+          <UpdateSection />
+        </SheetSection>
       </div>
-    </div>
-  )
+    </SheetPage>
+
+    {/* Saving is explicit; the bar exists only while there is something to save or discard. */}
+    {(dirty || error || conflicts.length > 0) && <div className="pointer-events-none absolute inset-x-0 bottom-5 z-[3] flex justify-center px-5">
+      <div className="surface pointer-events-auto flex max-w-full items-center gap-2 rounded-full py-2 pl-6 pr-2 animate-fade-up">
+        <p role={error ? 'alert' : 'status'} className={`mr-2 min-w-0 text-[13px] ${error ? 'text-danger' : 'text-text-secondary'}`}>
+          {error || (conflicts.length > 0 ? `Inzwischen extern geändert: ${conflicts.join(', ')}` : 'Ungespeicherte Änderungen')}
+        </p>
+        <button type="button" className="btn-quiet" disabled={busy || !dirty} onClick={reset}>Verwerfen</button>
+        <button type="button" className="send-btn !px-5" disabled={busy || !dirty} onClick={handleSave}>{busy ? 'Speichert …' : 'Speichern'}</button>
+      </div>
+    </div>}
+  </div>
 }

@@ -11,7 +11,6 @@ export const REFERENCE_PROMPT_GUIDANCE = {
   example: 'Create a portrait of [@Timo] wearing the jacket from [Image 1], against the background from [Image 2]. Preserve the facial identity of [@Timo].',
   multipleImagesExample: 'Use the person from [Image 1], wearing the outfit from [Image 2], in the room from [Image 3]. Preserve the face from [Image 1].',
   sources: 'The same inline image references apply to imported local images, images downloaded from URLs, previous generation results, and additional images used for variations. Attach each image through the tool input as well as mentioning it. Assign each reference a clear role; mention it again when needed.',
-  video: 'Video generation currently takes one start image, supplied through generate_video.startImageId or the video draft startFrame. Describe its subjects and their motion inline in natural language, e.g. "The person in the start image waves while the camera moves closer." Video prompts do not resolve collection/image chips, and the app currently has no end-frame or video/audio-reference input. To combine several images into a video, first compose an image using explicit image/collection mentions, then use that result as the start image.',
   transport: 'Mentions are textual anchors linked to labeled image attachments. Images are sent separately with an ordered reference preamble; they are not physically embedded midway through the text. The same convention is used by the UI and MCP.',
 }
 

@@ -7,27 +7,14 @@
  * noticeably more reliably than German ones, while the user's own prompt stays
  * in whatever language they typed it.
  *
- * GPT Image 2.5 has no `system_prompt` field, so this block is prepended to the
- * prompt (see `useImageGeneration`). Both variants support the `background` field used by logo mode.
+ * Nano Banana 3 takes the block as its `system_prompt`.
  */
 
 /** `auto` adds no style block at all — the base rules alone, model decides. */
 export type LogoStyle = 'auto' | 'minimal' | 'wordmark' | 'emblem' | 'mascot'
 
-/** The background value logo mode locks in — the point of the mode. */
-export const LOGO_BACKGROUND = 'transparent' as const
-
-/**
- * JPEG has no alpha channel, so it is not an option here. The file is stored as
- * PNG and stays PNG through export.
- */
-export const LOGO_OUTPUT_FORMAT = 'png' as const
-
 /** A logo is square unless the user says otherwise. */
 export const LOGO_DEFAULT_ASPECT_RATIO = '1:1'
-
-/** Legacy logo presets. The live controls now derive ratios from the registry. */
-export const LOGO_ASPECT_RATIOS = ['1:1', '3:2', '2:3'] as const
 
 export interface LogoStyleOption {
   id: LogoStyle
@@ -149,14 +136,29 @@ const REFERENCE_RULES = `REFERENCE IMAGES
   unless the instruction explicitly asks for a redesign.
 - Never copy a third-party trademark into the result.`
 
+/** Added when the logo is delivered as a layered SVG. */
+const VECTOR_RULES = `EDITABLE VECTOR FILE
+- The result is a layered SVG. Build the mark from clean closed vector paths
+  with as few anchor points as the shape allows, one layer per colour area.
+- Lettering named in the brief is live, editable text in a standard
+  web-available typeface on its own layer, never outlined paths.
+- No background rectangle and no embedded photograph. Name the layers by what
+  they hold.`
+
+/** Applies to every logo: how Nano Banana 3 is told about copy and colour. */
+const EXACT_COPY_RULES = `EXACT COPY AND COLOUR
+- Words the brief puts in quotation marks are set character for character. A
+  typeface named in the brief is used as named, and a colour given as a HEX
+  value is matched exactly.`
+
 export interface LogoPromptOptions {
+  /** The result is a layered SVG instead of a transparent PNG. */
+  vector?: boolean
   style: LogoStyle
   /** The background the request runs with — adds the transparency block. */
   transparent: boolean
   /** Reference images are attached. */
   hasReferences: boolean
-  /** The brand this logo is for — context only. */
-  brandName?: string
 }
 
 /**
@@ -167,17 +169,10 @@ export function buildLogoSystemPrompt(options: LogoPromptOptions): string {
   const blocks: string[] = [BASE_RULES]
 
   if (options.style !== 'auto') blocks.push(STYLE_RULES[options.style])
-  if (options.transparent) blocks.push(TRANSPARENCY_RULES)
+  blocks.push(EXACT_COPY_RULES)
+  if (options.vector) blocks.push(VECTOR_RULES)
+  else if (options.transparent) blocks.push(TRANSPARENCY_RULES)
   if (options.hasReferences) blocks.push(REFERENCE_RULES)
-
-  const brand = options.brandName?.trim()
-  if (brand) {
-    blocks.push(
-      `BRAND\n- The logo is for: "${brand}". Use this spelling exactly wherever the mark
-  carries the name. If the instruction does not ask for lettering, this is
-  context only and no text goes into the image.`
-    )
-  }
 
   return blocks.join('\n\n')
 }

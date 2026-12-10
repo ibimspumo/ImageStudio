@@ -3,9 +3,24 @@ import { nanoid } from 'nanoid'
 import { debounce } from '../lib/debounce'
 import { createCoalescedSave } from '../lib/coalesced-save'
 import { logger } from '../lib/logger'
-import { getResolutionLabel } from '../lib/image-utils'
+import { resolutionTierOf } from '../../../shared/image-models'
 import type { GenerateOptions } from '../hooks/useImageGeneration'
-import type { VideoGenerateOptions } from '../hooks/useVideoGeneration'
+import type { ToolJob } from '../lib/image-tools'
+import type { JobUsage } from '../../../shared/image-jobs'
+
+/**
+ * How an image came out of another one. Results of one request share `setId`:
+ * the layers of a decomposition, the cutouts of one segmentation.
+ */
+export interface Derivation {
+  /** `composite` is an image the app rendered locally from building blocks: a rearranged stack, a relit view. */
+  kind: 'upscale' | 'cutout' | 'layer' | 'map' | 'vector' | 'composite'
+  setId: string
+  /** Position within the set; for layers this is the z-order, 0 = background. */
+  index: number
+  /** What this file holds: the object, the layer description or the map task. */
+  label?: string
+}
 
 export interface GalleryImage {
   id: string
@@ -51,9 +66,12 @@ export interface GalleryImage {
    * scrub and makes the UI show it on a checkerboard instead of a solid card.
    */
   hasAlpha?: boolean
-  type?: 'image' | 'video'     // default 'image' for backwards compat
-  videoDuration?: number        // video length in seconds
-  videoThumbnailPath?: string   // path to extracted first-frame JPEG
+  derivation?: Derivation
+  /** Editable layered SVG that belongs to this image. */
+  svgPath?: string
+  /** What the model said about the result. */
+  description?: string
+  usage?: JobUsage
   requestId?: string            // local batch ID used for progress and cancellation
   falRequestId?: string         // provider queue request ID
   cancelRequested?: boolean
@@ -63,9 +81,15 @@ export interface GalleryImage {
   costCheckedAt?: number
   estimatedCost?: number
   costCurrency?: 'USD'
-  costSource?: 'list-price-estimate' | 'provider-reported'
+  /**
+   * `usage-list-price` is the list price fal.ai computed from the request's real
+   * token usage; `provider-reported` is the billed amount from Billing Events.
+   */
+  costSource?: 'list-price-estimate' | 'usage-list-price' | 'provider-reported'
   /** Immutable submitted options, never includes credentials. */
-  generationOptions?: GenerateOptions | VideoGenerateOptions
+  generationOptions?: GenerateOptions
+  /** The submitted tool job for results of upscale, cutout, layers and maps. */
+  toolJob?: ToolJob
   /** Exact normalized provider payload, including composed prompt and reference rules. */
   generationRequest?: { endpoint: string; input: Record<string, unknown> }
 
@@ -92,6 +116,14 @@ export function isLogoImage(image: GalleryImage): boolean {
   return image.isLogo === true
 }
 
+/**
+ * Layers and maps are building blocks of the image they came from. They live in
+ * its workbench, not as separate entries in the galleries.
+ */
+export function isBuildingBlock(image: GalleryImage): boolean {
+  return image.derivation?.kind === 'layer' || image.derivation?.kind === 'map'
+}
+
 /** Convert a file path to a displayable URL (handles spaces, special chars, and Windows backslashes) */
 export function toDisplayUrl(filePath: string): string {
   if (!filePath) return ''
@@ -110,10 +142,10 @@ export function toDisplayUrl(filePath: string): string {
 interface GalleryStore {
   images: GalleryImage[]
   addPlaceholder: (prompt: string, aspectRatio: string, resolution: string, model: string, attachments?: string[], workspaceId?: string, extra?: Partial<GalleryImage>) => string
-  addVideoPlaceholder: (prompt: string, aspectRatio: string, model: string, attachments?: string[], workspaceId?: string, extra?: Partial<GalleryImage>) => string
-  updateMetadata: (id: string, metadata: Partial<Pick<GalleryImage, 'attachments' | 'previewPath' | 'width' | 'height' | 'mimeType' | 'hasAlpha' | 'requestId' | 'falRequestId' | 'cancelRequested' | 'cancelled' | 'generationOptions' | 'generationRequest' | 'seed' | 'progressPercent' | 'costCurrency' | 'costSource' | 'cost' | 'costCheckedAt' | 'estimatedCost'>>) => void
+  /** Removes an entry that never received a file, without touching the disk. */
+  dropPlaceholder: (id: string) => void
+  updateMetadata: (id: string, metadata: Partial<Pick<GalleryImage, 'attachments' | 'previewPath' | 'svgPath' | 'description' | 'usage' | 'resolution' | 'width' | 'height' | 'mimeType' | 'hasAlpha' | 'requestId' | 'falRequestId' | 'cancelRequested' | 'cancelled' | 'generationOptions' | 'generationRequest' | 'seed' | 'progressPercent' | 'costCurrency' | 'costSource' | 'cost' | 'costCheckedAt' | 'estimatedCost'>>) => void
   completeImage: (id: string, filePath: string, durationMs?: number, cost?: number) => void
-  completeVideo: (id: string, filePath: string, durationMs: number, videoDuration: number, thumbnailPath?: string, cost?: number) => void
   updateStatus: (id: string, statusText: string | undefined) => void
   failImage: (id: string, error: string) => void
   removeImage: (id: string) => void
@@ -127,15 +159,19 @@ interface GalleryStore {
   persistToDisk: () => Promise<void>
 }
 
-const debouncedPersist = debounce((persist: () => Promise<void>) => {
-  persist().catch((err) => logger.error('GalleryStore', 'Persist failed', err))
-}, 500)
+const debouncedPersist = debounce((persist: () => Promise<void>) => persist().catch((err) => logger.error('GalleryStore', 'Persist failed', err)), 500)
 
 // Capture the latest state only when the preceding transfer has finished.
 // Queued callers share one promise instead of retaining huge JSON snapshots.
+/**
+ * Videos made before video generation was removed. They are not shown, but
+ * their entries are written back unchanged so the files stay accounted for.
+ */
+let retiredVideos: unknown[] = []
+
 const persistGallery = createCoalescedSave(async () => {
   const images = useGalleryStore.getState().images.filter((img) => img.filePath && !img.isLoading && !img.error)
-  const result = await window.api.saveHistory('gallery', JSON.stringify(images))
+  const result = await window.api.saveHistory('gallery', JSON.stringify([...images, ...retiredVideos]))
   if (!result.success) throw new Error(result.error || 'Failed to save gallery')
 })
 
@@ -165,44 +201,12 @@ export const useGalleryStore = create<GalleryStore>((set, get) => ({
     return id
   },
 
-  addVideoPlaceholder: (prompt, aspectRatio, model, attachments, workspaceId, extra) => {
-    const id = nanoid()
-    set((state) => ({
-      images: [
-        {
-          id,
-          filePath: '',
-          prompt,
-          aspectRatio,
-          resolution: '720p',
-          timestamp: Date.now(),
-          isLoading: true,
-          model,
-          attachments,
-          workspaceId,
-          type: 'video',
-          statusText: 'Queued...',
-          ...extra,
-        },
-        ...state.images,
-      ],
-    }))
-    return id
+  dropPlaceholder: (id) => {
+    set((state) => ({ images: state.images.filter((img) => img.id !== id || !img.isLoading) }))
   },
 
   updateMetadata: (id, metadata) => {
     set((state) => ({ images: state.images.map((img) => img.id === id ? { ...img, ...metadata } : img) }))
-    debouncedPersist(get().persistToDisk)
-  },
-
-  completeVideo: (id, filePath, durationMs, videoDuration, thumbnailPath, cost) => {
-    set((state) => ({
-      images: state.images.map((img) =>
-        img.id === id
-          ? { ...img, filePath, isLoading: false, error: undefined, cancelRequested: false, cancelled: false, completedAt: Date.now(), durationMs, videoDuration, videoThumbnailPath: thumbnailPath, statusText: undefined, ...(cost != null ? { cost } : {}) }
-          : img
-      ),
-    }))
     debouncedPersist(get().persistToDisk)
   },
 
@@ -238,7 +242,9 @@ export const useGalleryStore = create<GalleryStore>((set, get) => ({
         logger.error('GalleryStore', 'Failed to delete image file', err)
       )
     }
-    if (img?.previewPath) window.api.deleteImage(img.previewPath).catch((err) => logger.warn('GalleryStore', 'Failed to delete preview', err))
+    for (const extra of [img?.previewPath, img?.svgPath]) {
+      if (extra) window.api.deleteImage(extra).catch((err) => logger.warn('GalleryStore', 'Failed to delete companion file', err))
+    }
     set((state) => ({
       images: state.images.filter((img) => img.id !== id),
     }))
@@ -293,7 +299,9 @@ export const useGalleryStore = create<GalleryStore>((set, get) => ({
   clearAll: () => {
     const imgs = get().images
     for (const img of imgs) {
-      if (img.previewPath) window.api.deleteImage(img.previewPath).catch((err) => logger.warn('GalleryStore', 'Failed to delete preview', err))
+      for (const extra of [img.previewPath, img.svgPath]) {
+        if (extra) window.api.deleteImage(extra).catch((err) => logger.warn('GalleryStore', 'Failed to delete companion file', err))
+      }
       if (img.filePath && !img.filePath.startsWith('data:')) {
         window.api.deleteImage(img.filePath).catch((err) =>
           logger.error('GalleryStore', 'Failed to delete image file', err)
@@ -312,15 +320,16 @@ export const useGalleryStore = create<GalleryStore>((set, get) => ({
       if (result.success && result.sessions) {
         const gallerySession = result.sessions.find((s) => s.id === 'gallery')
         if (gallerySession) {
-          const data = JSON.parse(gallerySession.data) as GalleryImage[]
-          const completed = data.filter((img) => img.filePath && !img.isLoading && !img.error)
+          const data = JSON.parse(gallerySession.data) as (GalleryImage & { type?: string })[]
+          retiredVideos = data.filter((img) => img.type === 'video')
+          const completed = data.filter((img) => img.type !== 'video' && img.filePath && !img.isLoading && !img.error)
           set({ images: completed })
 
           // Background migration: fix resolution labels based on actual image dimensions
           setTimeout(() => {
             void (async () => {
               for (const img of get().images) {
-                if (!img.filePath || img.filePath.startsWith('data:') || img.type === 'video') continue
+                if (!img.filePath || img.filePath.startsWith('data:')) continue
                 let width = img.width
                 let height = img.height
                 if (!width || !height) {
@@ -343,7 +352,7 @@ export const useGalleryStore = create<GalleryStore>((set, get) => ({
                   if (width && height) get().updateMetadata(img.id, { width, height })
                 }
                 if (width && height) {
-                  const actualRes = getResolutionLabel(width, height)
+                  const actualRes = resolutionTierOf(width, height)
                   if (actualRes !== img.resolution) get().updateResolution(img.id, actualRes)
                 }
               }

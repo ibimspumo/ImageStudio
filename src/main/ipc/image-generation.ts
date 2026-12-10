@@ -3,33 +3,35 @@ import { ipcMain, BrowserWindow, dialog } from 'electron'
 import { copyFile, readFile, writeFile } from 'node:fs/promises'
 import { embedPngTextChunks } from '../services/png-metadata'
 import { extname, basename } from 'node:path'
-import { IPC_CHANNELS } from '../lib/constants'
-import {
-  generateImage,
-  downloadImageAsBase64,
-  type GenerateRequest,
-  type GenerateResult,
-} from '../services/fal-image'
-
 import { randomUUID } from 'node:crypto'
-import { inspectProcessingFile, persistProcessingResult, prepareImageFileExport, type ImageFileExportRequest } from '../services/image-processing-files'
-import { processImage } from '../services/fal-image-processing'
-import type { ImageProcessingRequest } from '../../shared/image-processing'
+import { IPC_CHANNELS } from '../lib/constants'
+import { runImageJob } from '../services/fal-image'
+import { inspectProcessingFile, persistJobOutput, persistSvgOutput, prepareImageFileExport, type ImageFileExportRequest } from '../services/image-processing-files'
+import type { JobOutputResult, RunJobRequest } from '../../shared/image-jobs'
 
 const activeControllers = new Map<string, AbortController>()
 
 type ItemResult =
-  | { status: 'complete'; result: GenerateResult }
+  | { status: 'complete'; result: JobOutputResult }
   | { status: 'error'; error: string }
   | { status: 'cancelled'; error: string }
+
+/**
+ * The schema promises the repainted background as the first layer; real responses have put it last.
+ * It is the one layer without transparency, so that is what places it, whatever the order.
+ */
+function backgroundFirst(items: ItemResult[]): ItemResult[] {
+  const background = items.findIndex(item => item.status === 'complete' && !item.result.hasAlpha)
+  return background > 0 ? [items[background], ...items.slice(0, background), ...items.slice(background + 1)] : items
+}
 
 export function registerImageGenerationHandlers(): void {
   ipcMain.handle('image:prepare-file-export', (_event, request: ImageFileExportRequest) => prepareImageFileExport(request))
   ipcMain.handle('image:export-file', async (event, { filePath, defaultName, metadata }: { filePath: string; defaultName: string; metadata?: Record<string, string> }) => {
     try {
       const extension = extname(filePath).slice(1).toLowerCase()
-      if (!['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) throw new Error('Unsupported image export format.')
-      const options = { defaultPath: `${basename(defaultName).replace(/\.[^.]+$/, '')}.${extension}`, filters: [{ name: 'Images', extensions: [extension] }] }
+      if (!['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(extension)) throw new Error('Unsupported export format.')
+      const options = { defaultPath: `${basename(defaultName).replace(/\.[^.]+$/, '')}.${extension}`, filters: [{ name: extension === 'svg' ? 'SVG' : 'Images', extensions: [extension] }] }
       const window = BrowserWindow.fromWebContents(event.sender)
       const chosen = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
       if (chosen.canceled || !chosen.filePath) return { success: false, cancelled: true }
@@ -39,76 +41,59 @@ export function registerImageGenerationHandlers(): void {
       } else await copyFile(filePath, chosen.filePath)
       return { success: true, filePath: chosen.filePath }
     } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : 'Image export failed' }
+      return { success: false, error: error instanceof Error ? error.message : 'Export failed' }
     }
   })
   ipcMain.handle('image:inspect-processing', (_event, filePath: string) => inspectProcessingFile(filePath))
-  ipcMain.handle(
-    IPC_CHANNELS.IMAGE_GENERATE,
-    async (event, request: GenerateRequest & { count: number; requestId: string; imageProcessing?: ImageProcessingRequest }) => {
-      const { count, requestId, imageProcessing, ...genRequest } = request
-      const window = BrowserWindow.fromWebContents(event.sender)
 
-      const send = (index: number, payload: Record<string, unknown>): void => {
-        window?.webContents.send(IPC_CHANNELS.IMAGE_GENERATE_PROGRESS, {
-          requestId,
-          index,
-          ...payload,
-        })
-      }
-
-      try {
-        if (imageProcessing && count !== 1) throw new Error('Image processing requires count: 1.')
-        // One request per image: fal.ai's num_images returns variations of a
-        // single generation, while the gallery expects independent results.
-        const promises = Array.from({ length: count }, async (_, i): Promise<ItemResult> => {
-          const controller = new AbortController()
-          const itemId = `${requestId}-${i}`
-          activeControllers.set(itemId, controller)
-
-          try {
-            const progress = (status: string, falRequestId?: string): void => send(i, { status: 'progress', message: status, falRequestId })
-            const results = imageProcessing
-              ? await processImage(imageProcessing, genRequest.apiKey, controller.signal, progress)
-              : await generateImage(genRequest, controller.signal, progress)
-
-            const first = results[0]
-            if (!first?.imageUrl) throw new Error('No image returned')
-
-            // The renderer stores images on disk as base64, so fetch the CDN file here.
-            const result: GenerateResult = imageProcessing
-              ? { ...first, ...await persistProcessingResult(first.imageUrl, `processed-${randomUUID()}.${imageProcessing.options?.outputFormat === 'jpeg' ? 'jpg' : 'png'}`) }
-              : { ...first, imageBase64: await downloadImageAsBase64(first.imageUrl) }
-
-            send(i, { status: 'complete', result })
-            return { status: 'complete', result }
-          } catch (error) {
-            const err = error as Error
-            if (err.name === 'AbortError' || controller.signal.aborted) {
-              return { status: 'cancelled', error: 'Cancelled' }
-            }
-            send(i, { status: 'error', error: err.message })
-            return { status: 'error', error: err.message }
-          } finally {
-            activeControllers.delete(itemId)
-          }
-        })
-
-        const settled = await Promise.allSettled(promises)
-        return {
-          success: true,
-          results: settled.map((r) =>
-            r.status === 'fulfilled' ? r.value : { status: 'error', error: 'Unknown error' }
-          ),
-        }
-      } catch (error) {
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        }
-      }
+  ipcMain.handle(IPC_CHANNELS.IMAGE_GENERATE, async (event, request: RunJobRequest) => {
+    const { job, count, requestId, apiKey } = request
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const send = (index: number, payload: Record<string, unknown>): void => {
+      window?.webContents.send(IPC_CHANNELS.IMAGE_GENERATE_PROGRESS, { requestId, index, ...payload })
     }
-  )
+
+    try {
+      if (!Number.isInteger(count) || count < 1) throw new Error('count must be a positive integer.')
+      if (count > 1 && job.kind !== 'generate' && job.kind !== 'vector') throw new Error('This job returns all of its files from one request; use count 1.')
+      // Independent requests rather than num_images: each result is its own
+      // gallery entry with its own progress, cost and cancellation.
+      const runs = Array.from({ length: count }, async (_, run): Promise<ItemResult[]> => {
+        const controller = new AbortController()
+        const itemId = `${requestId}-${run}`
+        activeControllers.set(itemId, controller)
+        try {
+          const result = await runImageJob(job, apiKey, controller.signal, (message, falRequestId) => {
+            send(run, { status: 'progress', message, falRequestId })
+          })
+          send(run, { status: 'progress', message: 'Saving…', falRequestId: result.requestId })
+          const images = result.outputs.filter(output => output.type === 'image')
+          const svg = result.outputs.find(output => output.type === 'svg')
+          const share = result.cost !== undefined ? result.cost / images.length : undefined
+          const files = await Promise.all(images.map(async (output, index): Promise<ItemResult> => {
+            try {
+              const name = `${job.kind}-${randomUUID()}`
+              const saved = await persistJobOutput(output.url, name)
+              const svgPath = svg && index === 0 ? await persistSvgOutput(svg.url, name) : undefined
+              return { status: 'complete', result: { ...saved, ...(svgPath ? { svgPath } : {}), id: result.requestId, cost: share, usage: result.usage, description: result.description, generationRequest: result.generationRequest } }
+            } catch (error) {
+              return { status: 'error', error: error instanceof Error ? error.message : 'Could not save the result' }
+            }
+          }))
+          return job.kind === 'layers' ? backgroundFirst(files) : files
+        } catch (error) {
+          const err = error as Error
+          if (err.name === 'AbortError' || controller.signal.aborted) return [{ status: 'cancelled', error: 'Cancelled' }]
+          return [{ status: 'error', error: err.message }]
+        } finally {
+          activeControllers.delete(itemId)
+        }
+      })
+      return { success: true, results: (await Promise.all(runs)).flat() }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
 
   ipcMain.handle(IPC_CHANNELS.IMAGE_GENERATE_CANCEL, (_event, { requestId }: { requestId: string }) => {
     let cancelled = 0

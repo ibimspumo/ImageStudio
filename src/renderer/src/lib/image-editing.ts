@@ -1,11 +1,14 @@
-import { useSettingsStore } from '../stores/settings-store'
 import type { GenerateOptions } from '../hooks/useImageGeneration'
 import type { GalleryImage } from '../stores/gallery-store'
-import { AVAILABLE_MODELS, normalizeModelId, type LabeledAttachment } from '../types/api'
-import { createAspectRatioCanvas, createZoomOutCanvas } from './image-utils'
+import { ASPECT_RATIOS, RESOLUTIONS, aspectRatioForSource, resolutionTierOf, type FalAspectRatio, type FalResolution } from '../../../shared/image-models'
+import { inspectSource } from './image-tools'
 
 export const ZOOM_LEVELS = [1.5, 2, 3, 4] as const
-export const EDIT_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'] as const
+/** Ratios an existing image can be re-framed to: every preset the model has except `auto`. */
+export const EDIT_ASPECT_RATIOS = ASPECT_RATIOS.filter(ratio => ratio !== 'auto')
+/** Mask edits lose alignment above 2K; the edit runs at 2K at most and is upscaled afterwards. */
+const MAX_MASK_EDIT_TIER: FalResolution = '2K'
+
 export async function readEditingImage(filePath: string): Promise<string> {
   if (filePath.startsWith('data:image/')) return filePath
   const result = await window.api.readImage(filePath)
@@ -13,65 +16,99 @@ export async function readEditingImage(filePath: string): Promise<string> {
   return result.base64DataUrl
 }
 
-export type ImageTransform =
+export type ImageEdit =
+  /** Change something by instruction; everything not named stays as it is. `title` names the result when the instruction is composed rather than typed. */
+  | { operation: 'edit'; instruction: string; maskImage?: string; markedImage?: string; title?: string }
   | { operation: 'zoom_out'; factor: number }
-  | { operation: 'aspect_ratio'; aspectRatio: string; model?: string }
+  | { operation: 'aspect_ratio'; aspectRatio: string }
+  /** Make a hand-arranged picture read as one again. */
+  | { operation: 'blend' }
 
-/** Canonical edit request builder used by ImageViewer and the automation tool. */
-export async function prepareImageTransform(image: GalleryImage, edit: ImageTransform): Promise<GenerateOptions> {
-  if (image.type === 'video' || image.isLoading || image.error || !image.filePath) throw new Error('A completed image is required')
-  const sourceModel = image.isPrint && image.model === 'imported' ? useSettingsStore.getState().defaultModel : image.model
-  const model = edit.operation === 'zoom_out' ? normalizeModelId(sourceModel)
-    : edit.model ?? normalizeModelId(sourceModel)
-  const spec = AVAILABLE_MODELS.find((m) => m.id === model)
-  if (!spec) throw new Error(`Unknown model: ${model}`)
-  if (edit.operation === 'zoom_out' && !ZOOM_LEVELS.includes(edit.factor as typeof ZOOM_LEVELS[number])) throw new Error('Zoom factor must be 1.5, 2, 3 or 4')
-  if (edit.operation === 'aspect_ratio' && (!EDIT_ASPECT_RATIOS.includes(edit.aspectRatio as typeof EDIT_ASPECT_RATIOS[number]) || edit.aspectRatio === image.aspectRatio)) throw new Error('Choose a different supported aspect ratio')
-  const original = await readEditingImage(image.filePath)
-  if (image.isPrint) {
-    // Graphic design needs re-layout, not photographic scene outpainting. Pass
-    // the full original as a single reference instead of the 1000px JPEG canvas
-    // used for photos; its lettering and flat edges must remain readable.
-    const instruction = edit.operation === 'aspect_ratio'
-      ? `Re-layout the print artwork in [Image 1] to ${edit.aspectRatio}. Adapt the grid, margins, color fields and placement of existing elements to this new format. Preserve all existing content without cropping it.`
-      : `Extend the print artwork in [Image 1] with more deliberate breathing room: make the existing layout approximately 1/${edit.factor} of the canvas width and height, centered within the same aspect ratio. Continue its flat background and graphic fields into the additional space. Keep the original artwork content intact.`
-    return {
-      prompt: `${instruction} Preserve the exact visible copy from [Image 1], including all spelling, punctuation, numbers and contact details; this existing copy is explicitly approved content. Preserve the brand identity and typography. Do not invent new text, scenes, decorative objects or icons. Produce one flat finished design filling the canvas. Original design brief: ${image.prompt}`,
-      imageCount: 1, models: [model],
-      aspectRatio: edit.operation === 'aspect_ratio' ? edit.aspectRatio : image.aspectRatio,
-      resolution: image.resolution,
-      attachments: [image.filePath], labeledAttachments: [{ label: 'Image 1', images: [original] }],
-      parentImageId: image.id, workspaceId: image.workspaceId ?? null, projectId: image.projectId,
-      isPrint: true, printFormat: edit.operation === 'aspect_ratio' ? 'custom' : image.printFormat ?? 'custom',
-      printStyle: image.printStyle, printMetaPrompt: image.printMetaPrompt,
-      outputFormat: 'png', background: image.hasAlpha ? 'transparent' : 'auto',
-    }
-  }
-  let apiPrompt: string
-  let prompt: string
-  let groups: LabeledAttachment[]
-  if (edit.operation === 'zoom_out') {
-    const { canvas, reference } = await createZoomOutCanvas(original, edit.factor)
-    apiPrompt = `I have placed the original image centered on a larger black canvas. Fill in the black/empty areas naturally, seamlessly extending the scene outward in all directions. Keep the original center image exactly as-is — do not alter, crop, or re-interpret it. Continue the environment, lighting, colors, perspective, and composition from the edges outward. Original description: "${image.prompt}"`
-    prompt = `Zoom ${edit.factor}x: ${image.prompt}`
-    groups = [
-      { label: 'Canvas layout — fill the black areas around the centered image', images: [canvas] },
-      { label: 'Original image (high quality reference)', images: [reference] },
-    ]
-  } else {
-    const { canvas, reference } = await createAspectRatioCanvas(original, edit.aspectRatio)
-    apiPrompt = `I have placed the original image centered on a larger canvas with ${edit.aspectRatio} aspect ratio. Fill in the black/empty areas naturally, seamlessly extending the scene outward. Keep the original image exactly as-is — do not alter, crop, or re-interpret it. Continue the environment, lighting, colors, perspective, and composition from the edges outward. Original description: "${image.prompt}"`
-    prompt = `Aspect ${edit.aspectRatio}: ${image.prompt}`
-    groups = [
-      { label: `Canvas layout (${edit.aspectRatio}) — fill the black areas around the centered image`, images: [canvas] },
-      { label: 'Original image (high quality reference)', images: [reference] },
-    ]
-  }
+/** What happens under a painted mask: the area is closed, or filled with what `replacement` describes. */
+export function maskEdit(image: GalleryImage, maskImage: string, replacement = ''): ImageEdit {
+  const fill = replacement.trim()
   return {
-    prompt, apiPrompt, imageCount: 1, models: [model],
-    aspectRatio: edit.operation === 'aspect_ratio' ? edit.aspectRatio : image.aspectRatio,
-    resolution: image.resolution,
-    attachments: [image.filePath], labeledAttachments: groups, workspaceId: image.workspaceId ?? null,
+    operation: 'edit', maskImage,
+    instruction: fill
+      ? `Replace what is inside the masked area with: ${fill}`
+      : 'Remove everything inside the masked area, including its shadow and reflection, and fill the area with what would naturally be behind it.',
+    title: fill ? `Ersetzt: ${fill}` : `Entfernt · ${image.prompt}`,
+  }
+}
+
+/** One object of a picture, changed by description while the rest stays. */
+export function objectEdit(label: string, change: string): ImageEdit {
+  return { operation: 'edit', instruction: `Change only this element: ${label}. ${change.trim()}`, title: `${label}: ${change.trim()}` }
+}
+
+const BLEND_INSTRUCTION = 'The elements in this picture were moved, resized and recoloured by hand. Blend them into the scene so it reads as one photograph or one finished design: match lighting direction and colour temperature, add natural contact shadows and reflections where elements now stand, and clean up any cut-out edges. Keep every element exactly where it is, at its current size and in its current colours.'
+
+const KEEP_CLAUSE = 'Keep everything that is not mentioned exactly as it is: subject, composition, lighting, colours, camera angle and all existing text. Change nothing else.'
+
+/**
+ * Canonical request builder for edits of an existing image, used by the
+ * workbench and by MCP. The original file goes along as the only reference, so
+ * the model works on the real pixels rather than on a compressed copy.
+ */
+export async function prepareImageEdit(image: GalleryImage, requested: ImageEdit): Promise<GenerateOptions> {
+  const edit: Exclude<ImageEdit, { operation: 'blend' }> = requested.operation === 'blend' ? { operation: 'edit', instruction: BLEND_INSTRUCTION, title: `Verschmolzen · ${image.prompt}` } : requested
+  const source = await inspectSource(image)
+  const sourceRatio = aspectRatioForSource(source.width, source.height)
+  const sourceTier = resolutionTierOf(source.width, source.height)
+  let instruction: string
+  let title: string
+  let aspectRatio: FalAspectRatio = sourceRatio
+  let resolution: FalResolution = sourceTier
+  let references = [{ label: 'Image 1', images: [image.filePath] }]
+
+  if (edit.operation === 'edit') {
+    const text = edit.instruction.trim()
+    if (!text) throw new Error('Beschreibe, was sich ändern soll.')
+    if (edit.maskImage && edit.markedImage) throw new Error('Nutze entweder eine Maske oder eine Markierung, nicht beides.')
+    title = edit.title ?? text
+    if (edit.maskImage) {
+      instruction = `${text}\n\nOnly the masked area of [Image 1] may change; everything outside the mask stays pixel-identical. Match the surrounding light, shadows and perspective.`
+      if (RESOLUTIONS.indexOf(resolution) > RESOLUTIONS.indexOf(MAX_MASK_EDIT_TIER)) resolution = MAX_MASK_EDIT_TIER
+    } else if (edit.markedImage) {
+      references = [...references, { label: 'Image 2 — the same picture with drawn marks showing where to work', images: [edit.markedImage] }]
+      instruction = `${text}\n\nThe drawn marks in [Image 2] show where this applies in [Image 1]. Deliver [Image 1] with the change and without any of the marks. ${KEEP_CLAUSE}`
+    } else {
+      instruction = `In [Image 1]: ${text}\n\n${KEEP_CLAUSE}`
+    }
+  } else if (edit.operation === 'zoom_out') {
+    if (!(ZOOM_LEVELS as readonly number[]).includes(edit.factor)) throw new Error('Zoom factor must be 1.5, 2, 3 or 4')
+    title = `Zoom ${edit.factor}× · ${image.prompt}`
+    instruction = image.isPrint
+      ? `Give the artwork in [Image 1] more deliberate breathing room: the existing layout takes up about 1/${edit.factor} of the canvas width and height, centred. Continue its flat background and colour fields into the new space. Keep all existing copy, spelling, numbers and typography exactly; invent no new text, objects or icons.`
+      : `Zoom out from [Image 1]: show the same scene from further away, so that the existing picture takes up about 1/${edit.factor} of the frame width and height, centred. Keep that existing area exactly as it is and continue the environment, lighting, colours and perspective naturally outward in every direction.`
+  } else {
+    if (!(EDIT_ASPECT_RATIOS as readonly string[]).includes(edit.aspectRatio)) throw new Error(`Choose one of: ${EDIT_ASPECT_RATIOS.join(', ')}`)
+    if (edit.aspectRatio === sourceRatio) throw new Error('Das Bild hat dieses Seitenverhältnis bereits.')
+    aspectRatio = edit.aspectRatio as FalAspectRatio
+    title = `Format ${edit.aspectRatio} · ${image.prompt}`
+    instruction = image.isPrint
+      ? `Re-layout the artwork in [Image 1] for a ${edit.aspectRatio} format. Adapt grid, margins, colour fields and the placement of the existing elements to the new shape. Keep all existing copy, spelling, numbers and typography exactly, crop nothing and invent no new text, objects or icons.`
+      : `Adapt [Image 1] to a ${edit.aspectRatio} frame. Keep the subject and everything visible exactly as it is, without stretching or cropping it, and extend the scene naturally into the new space with matching lighting, colours and perspective.`
+  }
+
+  return {
+    prompt: title,
+    apiPrompt: instruction,
+    aspectRatio, resolution, imageCount: 1,
+    attachments: [image.filePath],
+    labeledAttachments: references,
+    maskImage: edit.operation === 'edit' ? edit.maskImage : undefined,
+    background: source.hasAlpha ? 'transparent' : 'auto',
+    outputFormat: 'png',
+    thinkingLevel: edit.operation === 'edit' ? undefined : 'high',
+    parentImageId: image.id,
+    workspaceId: image.workspaceId ?? null,
+    projectId: image.projectId,
+    thumbnailStyle: image.thumbnailStyle, thumbnailCompositing: image.thumbnailCompositing, faceFidelity: image.faceFidelity,
+    isLogo: image.isLogo, logoStyle: image.logoStyle,
+    // The edit keeps its own instruction; the print rules would re-design the artwork.
+    printFormat: image.printFormat, printStyle: image.printStyle,
+    editOf: image.isPrint ? 'print' : undefined,
   }
 }
 
